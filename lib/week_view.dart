@@ -16,6 +16,7 @@ class WeekView extends StatefulWidget {
     required this.data,
     required this.figure,
     required this.options,
+    required this.activeWorkoutId,
     required this.onResumeWorkout,
     required this.onTrainMuscle,
   });
@@ -23,7 +24,8 @@ class WeekView extends StatefulWidget {
   final TrainingOverview data;
   final DemoFigure figure;
   final GymOptions options;
-  final ValueChanged<Workout>? onResumeWorkout;
+  final String? activeWorkoutId;
+  final ValueChanged<String>? onResumeWorkout;
   final ValueChanged<Muscle> onTrainMuscle;
   @override
   State<WeekView> createState() => _WeekViewState();
@@ -53,9 +55,6 @@ class _WeekViewState extends State<WeekView> {
         ),
       );
     final reached = sorted.where((m) => (counts[m] ?? 0) >= m.target).length;
-    final activeId = workouts
-        ? Workout.active(widget.rows, DateTime.now())?.id
-        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -194,7 +193,10 @@ class _WeekViewState extends State<WeekView> {
           ).where((w) => !trainingDay(w.sets.last.time).isBefore(days.first)))
             Semantics(
               container: true,
-              child: workoutTile(visit, isActive: visit.id == activeId),
+              child: workoutTile(
+                visit,
+                isActive: visit.id == widget.activeWorkoutId,
+              ),
             ),
         ],
       ],
@@ -213,7 +215,7 @@ class _WeekViewState extends State<WeekView> {
       trailing: const Icon(Icons.chevron_right),
       enabled: !isActive || resume != null,
       onTap: switch ((isActive, resume)) {
-        (true, final onResume?) => () => onResume(visit),
+        (true, final onResume?) => () => onResume(visit.id),
         (true, null) => null,
         (false, _) => () => Navigator.push(
           context,

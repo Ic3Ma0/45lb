@@ -32,11 +32,13 @@ class NavigationHome extends StatefulWidget {
     required this.onSaveFigure,
     this.log = const TrainingLog(),
     this.gymStore = const GymStore(),
+    this.now = DateTime.now,
   });
   final DemoFigure figure;
   final Future<void> Function(DemoFigure) onSaveFigure;
   final TrainingLog log;
   final GymStore gymStore;
+  final DateTime Function() now;
 
   @override
   State<NavigationHome> createState() => _NavigationHomeState();
@@ -89,7 +91,7 @@ class _NavigationHomeState extends State<NavigationHome> {
 
   late Future<List<TrainingSet>> history = widget.log.read();
   Set<String>? excluded;
-  bool gymError = false, finishing = false;
+  bool gymError = false, finishing = false, resuming = false;
   GymOptions options = const GymOptions();
 
   @override
@@ -130,7 +132,7 @@ class _NavigationHomeState extends State<NavigationHome> {
     if (next != null && mounted) setState(() => excluded = next);
   }
 
-  Future<void> train(String name) async {
+  Future<void> train(String name, {WorkoutResume? resume}) async {
     final nextTab = await Navigator.push<int>(
       context,
       MaterialPageRoute(
@@ -138,6 +140,7 @@ class _NavigationHomeState extends State<NavigationHome> {
           log: widget.log,
           figure: widget.figure,
           initialExercise: name,
+          resume: resume,
           showNavigation: true,
           options: options,
           gymStore: widget.gymStore,
@@ -152,7 +155,39 @@ class _NavigationHomeState extends State<NavigationHome> {
     }
   }
 
-  Future<void> resumeWorkout(Workout visit) => train(visit.sets.last.exercise);
+  Future<void> resumeWorkout(String id) async {
+    if (finishing || resuming) return;
+    resuming = true;
+    try {
+      final rows = await widget.log.read();
+      if (!mounted || finishing || ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      final active = activeWorkout(rows);
+      if (active == null || active.id != id) {
+        setState(() {
+          history = Future.value(rows);
+        });
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('该场训练已无法继续，列表已刷新。')));
+        return;
+      }
+      await train(
+        active.sets.last.exercise,
+        resume: (id: active.id, rows: rows),
+      );
+    } catch (_) {
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('未能读取训练记录，请重试。')));
+      }
+    } finally {
+      resuming = false;
+    }
+  }
+
+  Workout? activeWorkout(List<TrainingSet> rows) =>
+      Workout.active(rows, widget.now());
 
   void reloadHistory() {
     final next = widget.log.read();
@@ -181,7 +216,7 @@ class _NavigationHomeState extends State<NavigationHome> {
     setState(() => finishing = true);
     try {
       final rows = await widget.log.read();
-      final active = Workout.active(rows, DateTime.now());
+      final active = activeWorkout(rows);
       if (active?.id != visit.id) return;
       final last = active!.sets.last;
       final next = rows
@@ -323,7 +358,7 @@ class _NavigationHomeState extends State<NavigationHome> {
     final ranked = available == null
         ? <Exercise>[]
         : data.ranked({...available, ...occupied}, scope, muscle: focusMuscle);
-    final visit = Workout.active(rows, DateTime.now());
+    final visit = activeWorkout(rows);
     final picks = <Exercise, String>{};
     final eligible = ranked.where((e) {
       final done = visit?.sets.where((s) => s.exercise == e.name).toList();
@@ -655,6 +690,7 @@ class _NavigationHomeState extends State<NavigationHome> {
                             data: data,
                             figure: widget.figure,
                             options: options,
+                            activeWorkoutId: activeWorkout(rows)?.id,
                             onResumeWorkout: finishing ? null : resumeWorkout,
                             onTrainMuscle: (m) => setState(() {
                               tab = 0;
@@ -694,7 +730,7 @@ class _NavigationHomeState extends State<NavigationHome> {
           FutureBuilder<List<TrainingSet>>(
             future: history,
             builder: (_, snapshot) {
-              final visit = Workout.active(snapshot.data ?? [], DateTime.now());
+              final visit = activeWorkout(snapshot.data ?? []);
               if (visit == null) return const SizedBox.shrink();
               final last = visit.sets.last;
               return Material(
@@ -708,7 +744,7 @@ class _NavigationHomeState extends State<NavigationHome> {
                     '${options.weight(last.kg)} ${options.unit} × ${last.reps} 次',
                   ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: finishing ? null : () => resumeWorkout(visit),
+                  onTap: finishing ? null : () => resumeWorkout(visit.id),
                 ),
               );
             },
