@@ -1,3 +1,6 @@
+import 'dart:collection';
+import 'dart:math' as math;
+
 import 'exercise_catalog.dart';
 import 'muscle_map.dart';
 import 'workout.dart';
@@ -11,9 +14,25 @@ DateTime trainingDay(DateTime time) {
 
 enum ProgressRecord { weight, reps }
 
-// Ignore arithmetic noise from conversion and step addition without rounding
-// to the displayed unit or changing the saved weight.
-double _progressWeight(double kg) => double.parse(kg.toStringAsFixed(9));
+/// Compares stored kilograms for Progress. A difference of up to one microgram
+/// is treated as arithmetic noise without putting weights into rounding buckets.
+int compareProgressWeight(double a, double b) =>
+    (a - b).abs() <= 1e-9 ? 0 : a.compareTo(b);
+
+int? _bestRepsAt(SplayTreeMap<double, int> history, double kg) {
+  var highest = history[kg];
+  for (final next in [history.lastKeyBefore, history.firstKeyAfter]) {
+    for (
+      var neighbor = next(kg);
+      neighbor != null && compareProgressWeight(neighbor, kg) == 0;
+      neighbor = next(neighbor)
+    ) {
+      final reps = history[neighbor]!;
+      if (highest == null || reps > highest) highest = reps;
+    }
+  }
+  return highest;
+}
 
 class ProgressVisit {
   const ProgressVisit(
@@ -75,7 +94,7 @@ class TrainingOverview {
     final workouts = Workout.group(records.where((s) => !s.time.isAfter(now)))
       ..sort((a, b) => a.start.compareTo(b.start));
     final priorWeight = <String, double>{};
-    final priorReps = <String, Map<double, int>>{};
+    final priorReps = <String, SplayTreeMap<double, int>>{};
     for (final workout in workouts) {
       final date = workout.sets.first.workout == null
           ? trainingDay(workout.start)
@@ -85,31 +104,32 @@ class TrainingOverview {
         (byExercise[set.exercise] ??= []).add(set);
       }
       for (final MapEntry(key: name, value: sets) in byExercise.entries) {
-        final weighted = [
-          for (final set in sets) (set: set, kg: _progressWeight(set.kg)),
-        ];
-        final best = weighted.reduce(
-          (a, b) =>
-              b.kg > a.kg || (b.kg == a.kg && b.set.reps > a.set.reps) ? b : a,
-        );
-        final weight = priorWeight[name];
-        final repsByWeight = priorReps.putIfAbsent(name, () => {});
-        final reps = repsByWeight[best.kg];
+        final kg = sets.map((set) => set.kg).reduce(math.max);
+        final repsByWeight = priorReps.putIfAbsent(name, SplayTreeMap.new);
         if (!date.isBefore(progressStart)) {
-          final record = weight != null && best.kg > weight
+          final best = sets
+              .where((set) => compareProgressWeight(set.kg, kg) == 0)
+              .reduce((a, b) => b.reps > a.reps ? b : a);
+          final weight = priorWeight[name];
+          final reps = _bestRepsAt(repsByWeight, kg);
+          final record = weight != null && compareProgressWeight(kg, weight) > 0
               ? ProgressRecord.weight
-              : reps != null && best.set.reps > reps
+              : reps != null && best.reps > reps
               ? ProgressRecord.reps
               : null;
           (visits[name] ??= []).add(
-            ProgressVisit(date, sets, best.set, best.kg, record),
+            ProgressVisit(date, sets, best, kg, record),
           );
         }
         // Compare against earlier sessions, including sets outside the chart window.
-        if (weight == null || best.kg > weight) priorWeight[name] = best.kg;
-        for (final (:set, :kg) in weighted) {
-          if (set.reps > (repsByWeight[kg] ?? -1)) {
-            repsByWeight[kg] = set.reps;
+        priorWeight.update(
+          name,
+          (weight) => math.max(weight, kg),
+          ifAbsent: () => kg,
+        );
+        for (final set in sets) {
+          if (set.reps > (repsByWeight[set.kg] ?? -1)) {
+            repsByWeight[set.kg] = set.reps;
           }
         }
       }

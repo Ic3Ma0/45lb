@@ -125,6 +125,23 @@ void main() {
     expect(data.visits[name]!.last.record, ProgressRecord.weight);
   });
 
+  test('Progress 同重纪录取比较范围内所有历史组的最高次数', () {
+    const name = '平板杠铃卧推';
+    const kg = 180.1124582795;
+    final data = TrainingOverview([
+      TrainingSet(name, kg - 2e-14, 12, DateTime(2026, 11, 27, 8)),
+      TrainingSet(name, kg + 4e-10, 14, DateTime(2026, 11, 27, 9)),
+      TrainingSet(name, kg + 2e-9, 20, DateTime(2026, 11, 27, 10)),
+      TrainingSet(name, kg, 13, DateTime(2026, 11, 28, 8)),
+      TrainingSet(name, kg, 15, DateTime(2026, 11, 29, 8)),
+    ], DateTime(2026, 11, 30, 12));
+    expect(data.visits[name]!.map((v) => v.record), [
+      null,
+      null,
+      ProgressRecord.reps,
+    ]);
+  });
+
   test('器械配置保存后新实例可读回', () async {
     final dir = await Directory.systemTemp.createTemp('gym-store-');
     addTearDown(() => dir.delete(recursive: true));
@@ -200,86 +217,96 @@ void main() {
     expect(inSheet('40 kg × 6 次'), findsNothing);
   });
 
-  testWidgets('Progress 对手输和加档记下的 70 lb 使用相同的重量', (t) async {
-    const exercise = '平板杠铃卧推';
-    const pounds = GymOptions(pounds: true);
-    final manual = pounds.toKg(70);
-    final incremented = pounds.toKg(65) + pounds.toKg(5);
-    expect(manual, isNot(incremented));
-    final previous = DateTime.now().subtract(const Duration(days: 1));
-    final log = MemoryLog()
-      ..rows = [TrainingSet(exercise, manual, 8, previous)];
-    final gym = MemoryGym()
-      ..options = GymOptions(pounds: true, steps: {exercise: pounds.toKg(5)});
-    await t.pumpWidget(
-      TrainingApp(
-        log: log,
-        gymStore: gym,
-        figureStore: MemoryFigureStore(DemoFigure.male),
-      ),
-    );
-    await t.pumpAndSettle();
-
-    Future<void> tap(Finder target) async {
-      await t.ensureVisible(target);
-      await t.pumpAndSettle();
-      await t.tap(target);
-      await t.pumpAndSettle();
-    }
-
-    Future<void> enterWeight(String value) async {
-      await tap(find.byTooltip('选择重量档位'));
-      await t.enterText(find.byType(TextFormField), value);
-      await t.testTextInput.receiveAction(TextInputAction.done);
-      await t.pumpAndSettle();
-    }
-
-    Finder inProgress(String label) => find.descendant(
-      of: find.byType(ProgressView),
-      matching: find.text(label),
-    );
-
-    await tap(find.text(exercise));
-    await enterWeight('65');
-    await tap(find.byTooltip('增加重量'));
-    await tap(find.text('记下 70 lb × 8 次'));
-    expect(log.rows.first.kg, incremented);
-    await t.pageBack();
-    await t.pumpAndSettle();
-    await tap(find.text('Progress'));
-    expect(inProgress('重量新高'), findsNothing);
-    expect(inProgress('70 lb × 8 次'), findsOneWidget);
-    expect(inProgress('持平'), findsOneWidget);
-    expect(inProgress('1 持平'), findsOneWidget);
-
-    await tap(find.text(exercise));
-    await tap(find.text('记录这个动作'));
-    await enterWeight('70');
-    await tap(find.byTooltip('增加次数'));
-    await tap(find.byTooltip('增加次数'));
-    await tap(find.text('记下 70 lb × 10 次'));
-    expect(log.rows.first.kg, manual);
-    expect(log.rows.first.workout, log.rows[1].workout);
-    await t.pageBack();
-    await t.pumpAndSettle();
-
-    expect(inProgress('70 lb × 10 次'), findsOneWidget);
-    expect(inProgress('70 lb 次数新高'), findsOneWidget);
-    expect(inProgress('持平'), findsOneWidget);
-    expect(inProgress('重量新高'), findsNothing);
-    final chartFinder = find.byKey(const ValueKey('progress-chart-$exercise'));
-    if (chartFinder.evaluate().isEmpty) await tap(find.text(exercise));
-    final chart = t.getRect(chartFinder);
-    await t.tapAt(Offset(chart.right - 3, chart.center.dy));
-    await t.pumpAndSettle();
-    final details = find.byType(BottomSheet);
-    for (final reps in [8, 10]) {
-      expect(
-        find.descendant(of: details, matching: find.text('70 lb × $reps 次')),
-        findsOneWidget,
+  for (final (entered, start, step, label) in [
+    ('70', '65', 5.0, '70 lb'),
+    ('397.08', '396.98', 0.1, '397.1 lb'),
+  ]) {
+    testWidgets('Progress 对手输和加档记下的 $entered lb 使用相同的重量', (t) async {
+      const exercise = '平板杠铃卧推';
+      const pounds = GymOptions(pounds: true);
+      final manual = pounds.toKg(double.parse(entered));
+      final incremented = pounds.toKg(double.parse(start)) + pounds.toKg(step);
+      expect(manual, isNot(incremented));
+      final previous = DateTime.now().subtract(const Duration(days: 1));
+      final log = MemoryLog()
+        ..rows = [TrainingSet(exercise, manual, 8, previous)];
+      final gym = MemoryGym()
+        ..options = GymOptions(
+          pounds: true,
+          steps: {exercise: pounds.toKg(step)},
+        );
+      await t.pumpWidget(
+        TrainingApp(
+          log: log,
+          gymStore: gym,
+          figureStore: MemoryFigureStore(DemoFigure.male),
+        ),
       );
-    }
-  });
+      await t.pumpAndSettle();
+
+      Future<void> tap(Finder target) async {
+        await t.ensureVisible(target);
+        await t.pumpAndSettle();
+        await t.tap(target);
+        await t.pumpAndSettle();
+      }
+
+      Future<void> enterWeight(String value) async {
+        await tap(find.byTooltip('选择重量档位'));
+        await t.enterText(find.byType(TextFormField), value);
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await t.pumpAndSettle();
+      }
+
+      Finder inProgress(String label) => find.descendant(
+        of: find.byType(ProgressView),
+        matching: find.text(label),
+      );
+
+      await tap(find.text(exercise));
+      await enterWeight(start);
+      await tap(find.byTooltip('增加重量'));
+      await tap(find.text('记下 $label × 8 次'));
+      expect(log.rows.first.kg, incremented);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await tap(find.text('Progress'));
+      expect(inProgress('重量新高'), findsNothing);
+      expect(inProgress('$label × 8 次'), findsOneWidget);
+      expect(inProgress('持平'), findsOneWidget);
+      expect(inProgress('1 持平'), findsOneWidget);
+
+      await tap(find.text(exercise));
+      await tap(find.text('记录这个动作'));
+      await enterWeight(entered);
+      await tap(find.byTooltip('增加次数'));
+      await tap(find.byTooltip('增加次数'));
+      await tap(find.text('记下 $label × 10 次'));
+      expect(log.rows.first.kg, manual);
+      expect(log.rows.first.workout, log.rows[1].workout);
+      await t.pageBack();
+      await t.pumpAndSettle();
+
+      expect(inProgress('$label × 10 次'), findsOneWidget);
+      expect(inProgress('$label 次数新高'), findsOneWidget);
+      expect(inProgress('持平'), findsOneWidget);
+      expect(inProgress('重量新高'), findsNothing);
+      final chartFinder = find.byKey(
+        const ValueKey('progress-chart-$exercise'),
+      );
+      if (chartFinder.evaluate().isEmpty) await tap(find.text(exercise));
+      final chart = t.getRect(chartFinder);
+      await t.tapAt(Offset(chart.right - 3, chart.center.dy));
+      await t.pumpAndSettle();
+      final details = find.byType(BottomSheet);
+      for (final reps in [8, 10]) {
+        expect(
+          find.descendant(of: details, matching: find.text('$label × $reps 次')),
+          findsOneWidget,
+        );
+      }
+    });
+  }
 
   testWidgets('从推荐记组并查看周统计、重量历史，修改器械后推荐同步更新', (t) async {
     final log = MemoryLog();

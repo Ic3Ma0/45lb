@@ -59,7 +59,7 @@ class _ProgressViewState extends State<ProgressView> {
     if (values.length == 1) return '仅 1 场';
     final previous = values[values.length - 2];
     final current = values.last;
-    if (current == previous) return '持平';
+    if (compareProgressWeight(current, previous) == 0) return '持平';
     if (previous == 0) return '上升';
     return '${current > previous ? '+' : ''}${((current / previous - 1) * 100).round()}%';
   }
@@ -109,7 +109,7 @@ class _ProgressViewState extends State<ProgressView> {
     final history = widget.data.visits.entries.map((e) {
       final days = [for (final visit in e.value) visit.date];
       final values = [for (final visit in e.value) visit.weightKg];
-      final diff = values.last - values.first;
+      final change = compareProgressWeight(values.last, values.first);
       return (
         name: e.key,
         visits: e.value,
@@ -118,9 +118,9 @@ class _ProgressViewState extends State<ProgressView> {
         record: _recordLabel(e.value.last),
         state: days.length == 1
             ? '首次'
-            : diff > 0
+            : change > 0
             ? '上升'
-            : diff < 0
+            : change < 0
             ? '回调'
             : '持平',
       );
@@ -329,6 +329,7 @@ class _Chart extends CustomPainter {
 
   List<Offset> points(Size s) {
     final low = values.reduce(math.min), high = values.reduce(math.max);
+    final flat = compareProgressWeight(high, low) == 0;
     final points = <Offset>[];
     for (var i = 0; i < values.length; i++) {
       final fraction = values.length == 1
@@ -343,7 +344,7 @@ class _Chart extends CustomPainter {
       points.add(
         Offset(
           2 + fraction * (s.width - 4),
-          high == low
+          flat
               ? s.height / 2
               : 3 + (high - values[i]) / (high - low) * (s.height - 6),
         ),
