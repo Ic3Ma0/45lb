@@ -12,12 +12,15 @@ import 'quick_set_panel.dart';
 
 import 'figure_picker.dart';
 
+typedef WorkoutResume = ({String id, List<TrainingSet> rows});
+
 class TrainingPage extends StatefulWidget {
   const TrainingPage({
     super.key,
     required this.log,
     required this.figure,
     this.initialExercise,
+    this.resume,
     this.showNavigation = false,
     this.options = const GymOptions(),
     this.gymStore = const GymStore(),
@@ -27,6 +30,7 @@ class TrainingPage extends StatefulWidget {
   final GymStore gymStore;
   final DemoFigure figure;
   final String? initialExercise;
+  final WorkoutResume? resume;
   final TrainingLog log;
   @override
   State<TrainingPage> createState() => _TrainingPageState();
@@ -158,13 +162,17 @@ class _TrainingPageState extends State<TrainingPage>
 
   Future<void> load() async {
     try {
-      final data = await widget.log.read();
+      // Resume with the snapshot that validated the tapped workout ID.
+      final resume = widget.resume;
+      final data = resume?.rows ?? await widget.log.read();
       if (mounted) {
+        final now = DateTime.now();
         setState(() {
           sets = data;
           workoutId =
-              Workout.active(data, DateTime.now())?.id ??
-              DateTime.now().toUtc().toIso8601String();
+              resume?.id ??
+              Workout.active(data, now)?.id ??
+              now.toUtc().toIso8601String();
           loading = false;
           readFailed = false;
         });
