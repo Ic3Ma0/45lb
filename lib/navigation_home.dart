@@ -152,6 +152,8 @@ class _NavigationHomeState extends State<NavigationHome> {
     }
   }
 
+  Future<void> resumeWorkout(Workout visit) => train(visit.sets.last.exercise);
+
   void reloadHistory() {
     final next = widget.log.read();
     setState(() {
@@ -653,6 +655,7 @@ class _NavigationHomeState extends State<NavigationHome> {
                             data: data,
                             figure: widget.figure,
                             options: options,
+                            onResumeWorkout: finishing ? null : resumeWorkout,
                             onTrainMuscle: (m) => setState(() {
                               tab = 0;
                               focusMuscle = m;
@@ -705,7 +708,7 @@ class _NavigationHomeState extends State<NavigationHome> {
                     '${options.weight(last.kg)} ${options.unit} × ${last.reps} 次',
                   ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: finishing ? null : () => train(last.exercise),
+                  onTap: finishing ? null : () => resumeWorkout(visit),
                 ),
               );
             },

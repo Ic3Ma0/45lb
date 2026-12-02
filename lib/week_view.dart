@@ -16,12 +16,14 @@ class WeekView extends StatefulWidget {
     required this.data,
     required this.figure,
     required this.options,
+    required this.onResumeWorkout,
     required this.onTrainMuscle,
   });
   final List<TrainingSet> rows;
   final TrainingOverview data;
   final DemoFigure figure;
   final GymOptions options;
+  final ValueChanged<Workout>? onResumeWorkout;
   final ValueChanged<Muscle> onTrainMuscle;
   @override
   State<WeekView> createState() => _WeekViewState();
@@ -51,6 +53,9 @@ class _WeekViewState extends State<WeekView> {
         ),
       );
     final reached = sorted.where((m) => (counts[m] ?? 0) >= m.target).length;
+    final activeId = workouts
+        ? Workout.active(widget.rows, DateTime.now())?.id
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -187,30 +192,38 @@ class _WeekViewState extends State<WeekView> {
           for (final visit in Workout.group(
             widget.rows,
           ).where((w) => !trainingDay(w.sets.last.time).isBefore(days.first)))
-            ListTile(
-              title: Text(
-                '${visit.start.month} 月 ${visit.start.day} 日 · ${visit.counts.keys.first}',
-              ),
-              subtitle: Text(
-                '${Workout.active(widget.rows, DateTime.now())?.id == visit.id ? "进行中 · " : ""}${visit.minutes} 分钟 · ${visit.sets.length} 组 · ${visit.counts.length} 个动作',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              enabled:
-                  Workout.active(widget.rows, DateTime.now())?.id != visit.id,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => WorkoutSummary(
-                    visits: [visit],
-                    rows: widget.rows,
-                    figure: widget.figure,
-                    options: widget.options,
-                  ),
-                ),
-              ),
-            ),
+            workoutTile(visit, isActive: visit.id == activeId),
         ],
       ],
+    );
+  }
+
+  Widget workoutTile(Workout visit, {required bool isActive}) {
+    final resume = widget.onResumeWorkout;
+    return ListTile(
+      title: Text(
+        '${visit.start.month} 月 ${visit.start.day} 日 · ${visit.counts.keys.first}',
+      ),
+      subtitle: Text(
+        '${isActive ? "进行中 · " : ""}${visit.minutes} 分钟 · ${visit.sets.length} 组 · ${visit.counts.length} 个动作',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      enabled: !isActive || resume != null,
+      onTap: switch ((isActive, resume)) {
+        (true, final onResume?) => () => onResume(visit),
+        (true, null) => null,
+        (false, _) => () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => WorkoutSummary(
+              visits: [visit],
+              rows: widget.rows,
+              figure: widget.figure,
+              options: widget.options,
+            ),
+          ),
+        ),
+      },
     );
   }
 }
