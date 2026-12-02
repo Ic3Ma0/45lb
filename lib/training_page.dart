@@ -350,11 +350,10 @@ class _TrainingPageState extends State<TrainingPage>
           FilledButton(
             onPressed: () {
               if (!form.currentState!.validate()) return;
-              final entered = double.parse(weight);
-              final correctedKg = entered == double.parse(initialWeight)
-                  ? target.kg
-                  : options.toKg(entered);
-              Navigator.pop(ctx, (correctedKg, int.parse(count, radix: 10)));
+              Navigator.pop(ctx, (
+                double.parse(weight),
+                int.parse(count, radix: 10),
+              ));
             },
             child: const Text('保存'),
           ),
@@ -362,19 +361,30 @@ class _TrainingPageState extends State<TrainingPage>
       ),
     );
     if (!mounted || result == null || writing) return;
-    final (weightKg, repetitions) = result;
-    if (weightKg == target.kg && repetitions == target.reps) return;
+    final (entered, repetitions) = result;
     final index = recordedSetIndex(target);
     if (index == -1 || sets[index].finished != null) {
       setState(() => error = '该组记录已变化，请重新选择。');
       return;
     }
     final original = sets[index];
-    final corrected = original.correct(weightKg, repetitions);
-    final latest = sets.firstWhere(
+    final session = sets.where(
       (row) =>
           row.workout == original.workout && row.exercise == original.exercise,
     );
+    var weightKg = options.toKg(entered);
+    if (entered == double.parse(initialWeight)) {
+      weightKg = original.kg;
+    } else if (options.pounds) {
+      // Reuse the latest exact kg value with this rounded lb display.
+      final matchingSet = session
+          .where((row) => double.parse(options.weight(row.kg)) == entered)
+          .firstOrNull;
+      weightKg = matchingSet?.kg ?? weightKg;
+    }
+    if (weightKg == original.kg && repetitions == original.reps) return;
+    final corrected = original.correct(weightKg, repetitions);
+    final latest = session.first;
     await persist(
       [...sets]..[index] = corrected,
       identical(undoTarget, original) ? corrected : undoTarget,

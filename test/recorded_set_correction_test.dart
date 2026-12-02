@@ -133,6 +133,59 @@ void main() {
     expect(find.text('已记 2 组 · 更正'), findsNothing);
   });
 
+  testWidgets('更正为本场另一组的磅制显示重量后，结算和建议使用同一原始重量', (t) async {
+    const options = GymOptions(pounds: true);
+    final start = DateTime.now().subtract(const Duration(minutes: 2));
+    final workoutId = start.toUtc().toIso8601String();
+    final oldTime = start.subtract(const Duration(days: 1));
+    final previous = TrainingSet(bench, 40, 12, oldTime, finished: oldTime);
+    final first = TrainingSet(
+      bench,
+      60,
+      12,
+      start,
+      workout: workoutId,
+      targetSets: 2,
+    );
+    final second = TrainingSet(
+      bench,
+      40,
+      12,
+      start.add(const Duration(minutes: 1)),
+      workout: workoutId,
+      targetSets: 2,
+    );
+    final log = MemoryLog()..rows = [second, first, previous];
+    await t.pumpWidget(
+      TrainingApp(
+        log: log,
+        gymStore: MemoryGym()..options = options,
+        figureStore: MemoryFigureStore(DemoFigure.male),
+      ),
+    );
+    await t.pumpAndSettle();
+    await tap(t, '继续 · $bench');
+    await tap(t, '已记 2 组 · 更正');
+    expect(find.text('88.2 lb × 12 次'), findsOneWidget);
+    await tap(t, '第 1 组');
+    await t.enterText(find.byType(TextFormField).first, '88.2');
+    await tap(t, '保存');
+    expect(log.rows.take(2).map((row) => row.kg), [40, 40]);
+    await tap(t, '已记 2 组 · 更正');
+    expect(find.text('88.2 lb × 12 次'), findsNWidgets(2));
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await tap(t, '结束训练');
+    expect(find.text('训练完成'), findsOneWidget);
+    expect(find.textContaining('个人新高'), findsNothing);
+    final advice = loadAdvice(bench, log.rows, options);
+    expect(advice.kg, 45);
+    expect(options.weight(advice.kg), '99.2');
+    expect(advice.status, '可加重');
+  });
+
   testWidgets('校验更正输入，保留未修改的重量精度，仍可撤销刚记的一组', (t) async {
     final log = MemoryLog();
     await t.pumpWidget(
@@ -168,6 +221,11 @@ void main() {
     expect(log.rows.single.kg, originalKg);
     expect(log.rows.single.reps, 7);
     expect(find.text('记下 88.2 lb × 7 次'), findsOneWidget);
+    await tap(t, '已记 1 组 · 更正');
+    await tap(t, '第 1 组');
+    await t.enterText(fields.at(0), '90.125');
+    await tap(t, '保存');
+    expect(log.rows.single.kg, const GymOptions(pounds: true).toKg(90.125));
     await tap(t, '撤销');
     expect(log.rows, isEmpty);
     expect(find.text('已记 1 组 · 更正'), findsNothing);
