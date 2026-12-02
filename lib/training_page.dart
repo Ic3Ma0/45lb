@@ -375,8 +375,8 @@ class _TrainingPageState extends State<TrainingPage>
     var weightKg = options.toKg(entered);
     if (entered == double.parse(initialWeight)) {
       weightKg = original.kg;
-    } else if (options.pounds) {
-      // Reuse the latest exact kg value with this rounded lb display.
+    } else {
+      // Both units round for display. Reuse the stored weight when it matches.
       final matchingSet = session
           .where((row) => double.parse(options.weight(row.kg)) == entered)
           .firstOrNull;

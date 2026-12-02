@@ -186,6 +186,64 @@ void main() {
     expect(advice.status, '可加重');
   });
 
+  testWidgets('公斤制按小数步长记组后，更正复用已有重量并正确建议加重', (t) async {
+    t.view.physicalSize = const Size(430, 932);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    const options = GymOptions(steps: {bench: 0.1});
+    final start = DateTime.now().subtract(const Duration(minutes: 2));
+    final oldTime = start.subtract(const Duration(days: 1));
+    final previous = TrainingSet(
+      bench,
+      39.699999999999996,
+      12,
+      oldTime,
+      finished: oldTime,
+    );
+    final first = TrainingSet(
+      bench,
+      40,
+      12,
+      start,
+      workout: start.toUtc().toIso8601String(),
+      targetSets: 2,
+    );
+    final log = MemoryLog()..rows = [first, previous];
+    await t.pumpWidget(
+      TrainingApp(
+        log: log,
+        gymStore: MemoryGym()..options = options,
+        figureStore: MemoryFigureStore(DemoFigure.male),
+      ),
+    );
+    await t.pumpAndSettle();
+    await tap(t, '继续 · $bench');
+    for (var i = 0; i < 3; i++) {
+      await t.tap(find.byTooltip('减少重量'));
+      await t.pumpAndSettle();
+    }
+    await tap(t, '记下 39.7 kg × 12 次');
+    final second = log.rows.first;
+    expect(second.kg, previous.kg);
+    await tap(t, '已记 2 组 · 更正');
+    expect(find.text('39.7 kg × 12 次'), findsOneWidget);
+    await tap(t, '第 1 组');
+    await t.enterText(find.byType(TextFormField).first, '39.7');
+    await tap(t, '保存');
+    expect(log.rows.first, same(second));
+    expect(log.rows[1].kg, second.kg);
+    expect(log.rows.last, same(previous));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await tap(t, '结束训练');
+    expect(find.text('训练完成'), findsOneWidget);
+    expect(find.textContaining('个人新高'), findsNothing);
+    final advice = loadAdvice(bench, log.rows, options);
+    expect(options.weight(advice.kg), '39.8');
+    expect(advice.status, '可加重');
+  });
+
   testWidgets('校验更正输入，保留未修改的重量精度，仍可撤销刚记的一组', (t) async {
     final log = MemoryLog();
     await t.pumpWidget(
