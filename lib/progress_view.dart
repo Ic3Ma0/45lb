@@ -56,7 +56,7 @@ class _ProgressViewState extends State<ProgressView> {
   }
 
   String _lastChange(List<double> values) {
-    if (values.length == 1) return '首次';
+    if (values.length == 1) return '仅 1 场';
     final previous = values[values.length - 2];
     final current = values.last;
     if (current == previous) return '持平';
