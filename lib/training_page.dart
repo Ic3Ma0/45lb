@@ -64,9 +64,18 @@ class _TrainingPageState extends State<TrainingPage>
   }
 
   Future<void> refreshAfterLock() async {
+    final previous = sets;
     try {
       final next = await widget.log.read();
-      if (mounted && !writing) setState(() => sets = next);
+      if (mounted && !writing && identical(sets, previous)) {
+        setState(() {
+          sets = next;
+          if (undoTarget case final target?) {
+            final index = recordedSetIndex(target);
+            undoTarget = index == -1 ? null : sets[index];
+          }
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => error = '锁屏记录读取失败，请重新进入动作');
     }
@@ -196,7 +205,11 @@ class _TrainingPageState extends State<TrainingPage>
     });
   }
 
-  Future<void> persist(List<TrainingSet> next, TrainingSet? nextUndo) async {
+  Future<void> persist(
+    List<TrainingSet> next,
+    TrainingSet? nextUndo, {
+    VoidCallback? onSaved,
+  }) async {
     if (writing) return;
     setState(() {
       writing = true;
@@ -208,6 +221,7 @@ class _TrainingPageState extends State<TrainingPage>
         setState(() {
           sets = next;
           undoTarget = nextUndo;
+          onSaved?.call();
         });
       }
     } catch (_) {
@@ -233,6 +247,144 @@ class _TrainingPageState extends State<TrainingPage>
   void undo() {
     final target = undoTarget;
     if (target != null && !writing) persist([...sets]..remove(target), null);
+  }
+
+  int recordedSetIndex(TrainingSet target) {
+    final index = sets.indexOf(target);
+    if (index != -1) return index;
+    // A lock-screen refresh reloads the same records as new objects.
+    bool matches(TrainingSet row) =>
+        row.workout == target.workout &&
+        row.exercise == target.exercise &&
+        row.time.isAtSameMomentAs(target.time) &&
+        row.eventId == target.eventId &&
+        row.kg == target.kg &&
+        row.reps == target.reps;
+    final reloadedIndex = sets.indexWhere(matches);
+    return reloadedIndex == sets.lastIndexWhere(matches) ? reloadedIndex : -1;
+  }
+
+  Future<void> showRecordedSets(List<TrainingSet> session) async {
+    final target = await showModalBottomSheet<(TrainingSet, int)>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('本场已记组', style: Theme.of(ctx).textTheme.titleLarge),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: session.length,
+                itemBuilder: (_, index) {
+                  final row = session[index];
+                  final number = index + 1;
+                  return ListTile(
+                    title: Text('第 $number 组'),
+                    subtitle: Text(
+                      '${options.weight(row.kg)} ${options.unit} × ${row.reps} 次',
+                    ),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: () => Navigator.pop(ctx, (row, number)),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && target != null) await editRecordedSet(target.$1, target.$2);
+  }
+
+  Future<void> editRecordedSet(TrainingSet target, int number) async {
+    final form = GlobalKey<FormState>();
+    final initialWeight = options.weight(target.kg);
+    var weight = initialWeight;
+    var count = '${target.reps}';
+    final result = await showDialog<(double, int)>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('更正第 $number 组'),
+        scrollable: true,
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: initialWeight,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(labelText: '重量（${options.unit}）'),
+                onChanged: (value) => weight = value.trim(),
+                validator: (_) {
+                  final value = double.tryParse(weight);
+                  return value == null || !value.isFinite || value < 0
+                      ? '请输入有效的非负重量'
+                      : null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                initialValue: count,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: '次数'),
+                onChanged: (value) => count = value.trim(),
+                validator: (_) {
+                  final value = int.tryParse(count, radix: 10);
+                  return value == null || value < 1 ? '请输入至少 1 次' : null;
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (!form.currentState!.validate()) return;
+              final entered = double.parse(weight);
+              final correctedKg = entered == double.parse(initialWeight)
+                  ? target.kg
+                  : options.toKg(entered);
+              Navigator.pop(ctx, (correctedKg, int.parse(count, radix: 10)));
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || result == null || writing) return;
+    final (weightKg, repetitions) = result;
+    if (weightKg == target.kg && repetitions == target.reps) return;
+    final index = recordedSetIndex(target);
+    if (index == -1 || sets[index].finished != null) {
+      setState(() => error = '该组记录已变化，请重新选择。');
+      return;
+    }
+    final original = sets[index];
+    final corrected = original.correct(weightKg, repetitions);
+    final latest = sets.firstWhere(
+      (row) =>
+          row.workout == original.workout && row.exercise == original.exercise,
+    );
+    await persist(
+      [...sets]..[index] = corrected,
+      identical(undoTarget, original) ? corrected : undoTarget,
+      onSaved: () {
+        if (identical(latest, original) && exercise == original.exercise) {
+          if (kg == original.kg) kg = corrected.kg;
+          if (reps == original.reps) reps = corrected.reps;
+        }
+      },
+    );
   }
 
   Future<void> custom() async {
@@ -314,9 +466,8 @@ class _TrainingPageState extends State<TrainingPage>
       history.where((s) => workoutKey(s) != workoutId),
     ).firstOrNull;
     final priorWeight = previous?.sets.last.kg;
-    final lastInSession = history
-        .where((s) => s.workout == workoutId)
-        .firstOrNull;
+    final session = history.where((s) => s.workout == workoutId).toList();
+    final lastInSession = session.firstOrNull;
     return QuickSetPanel(
       previousVisit: previous == null
           ? null
@@ -332,7 +483,7 @@ class _TrainingPageState extends State<TrainingPage>
       kg: kg,
       reps: reps,
       goal: goals[name] ?? 3,
-      completed: history.where((s) => s.workout == workoutId).length,
+      completed: session.length,
       options: options,
       advice: advice,
       step: options.stepFor(name),
@@ -352,6 +503,9 @@ class _TrainingPageState extends State<TrainingPage>
       onGoal: (v) => setState(() => goals[name] = v),
       onSave: record,
       onUndo: undo,
+      onEditSets: session.isEmpty
+          ? null
+          : () => showRecordedSets(session.reversed.toList()),
       onNext: widget.showNavigation ? () => Navigator.pop(context, 0) : null,
     );
   }

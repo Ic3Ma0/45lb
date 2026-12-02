@@ -1,0 +1,175 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forty_five_lb/figure_picker.dart';
+import 'package:forty_five_lb/main.dart';
+import 'package:forty_five_lb/quick_set_panel.dart';
+import 'package:forty_five_lb/training_log.dart';
+import 'package:forty_five_lb/training_page.dart';
+import 'package:forty_five_lb/workout.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'memory_figure_store.dart';
+import 'memory_training_stores.dart';
+
+const bench = '平板杠铃卧推';
+
+Future<void> tap(WidgetTester tester, String label) async {
+  final finder = find.text(label);
+  await tester.ensureVisible(finder);
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('只更正选中的组，续练、训练小结和下次建议读取更正后的数据', (t) async {
+    t.view.physicalSize = const Size(430, 932);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final time = DateTime.now().subtract(const Duration(days: 1));
+    final previous = TrainingSet(
+      bench,
+      50,
+      8,
+      time,
+      workout: 'previous',
+      finished: time,
+    );
+    final log = MemoryLog()..rows = [previous];
+    await t.pumpWidget(
+      MaterialApp(
+        home: TrainingPage(
+          log: log,
+          figure: DemoFigure.male,
+          initialExercise: bench,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('已记 1 组 · 更正'), findsNothing);
+
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byTooltip('增加重量'));
+      await t.pumpAndSettle();
+    }
+    await tap(t, '记下 60 kg × 8 次');
+    final first = log.rows.first;
+    for (var i = 0; i < 4; i++) {
+      await t.tap(find.byTooltip('减少重量'));
+      await t.pumpAndSettle();
+    }
+    await tap(t, '6');
+    await tap(t, '记下 40 kg × 6 次');
+    final second = log.rows.first;
+
+    await tap(t, '已记 2 组 · 更正');
+    expect(find.text('第 3 组'), findsNothing);
+    expect(
+      t.getTopLeft(find.text('第 1 组')).dy,
+      lessThan(t.getTopLeft(find.text('第 2 组')).dy),
+    );
+    await tap(t, '第 1 组');
+    final fields = find.byType(TextFormField);
+    await t.enterText(fields.at(0), '40');
+    await t.enterText(fields.at(1), '7');
+    await tap(t, '保存');
+    expect(log.rows.first, same(second));
+    expect(log.rows[1].toJson(), {...first.toJson(), 'kg': 40.0, 'reps': 7});
+    expect(log.rows.last, same(previous));
+    expect(find.text('记下 40 kg × 6 次'), findsOneWidget);
+
+    final restored = await t.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp(
+        'corrected-sets-',
+      );
+      try {
+        await TrainingLog(directory: directory).save(log.rows);
+        return await TrainingLog(directory: directory).read();
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    });
+    final reopenedLog = MemoryLog()..rows = restored!;
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(
+      TrainingApp(
+        log: reopenedLog,
+        gymStore: MemoryGym(),
+        figureStore: MemoryFigureStore(DemoFigure.male),
+      ),
+    );
+    await t.pumpAndSettle();
+    await tap(t, '继续 · $bench');
+    await tap(t, '已记 2 组 · 更正');
+    expect(find.text('40 kg × 7 次'), findsOneWidget);
+    expect(find.text('40 kg × 6 次'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await tap(t, '结束训练');
+    expect(find.text('训练完成'), findsOneWidget);
+    expect(find.text('2 组'), findsOneWidget);
+    expect(find.textContaining('个人新高'), findsNothing);
+    final workout = Workout.group(reopenedLog.rows).first;
+    expect(workout.id, first.workout);
+    expect(workout.finished, isTrue);
+    expect(workout.sets.map((row) => (row.kg, row.reps)), [(40, 7), (40, 6)]);
+
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(
+      MaterialApp(
+        home: TrainingPage(
+          log: reopenedLog,
+          figure: DemoFigure.male,
+          initialExercise: bench,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('上次训练  40 kg × 7、6 次'), findsOneWidget);
+    expect(t.widget<QuickSetPanel>(find.byType(QuickSetPanel)).advice.kg, 40);
+    expect(find.text('已记 2 组 · 更正'), findsNothing);
+  });
+
+  testWidgets('校验更正输入，保留未修改的重量精度，仍可撤销刚记的一组', (t) async {
+    final log = MemoryLog();
+    await t.pumpWidget(
+      MaterialApp(
+        home: TrainingPage(
+          log: log,
+          figure: DemoFigure.male,
+          initialExercise: bench,
+          options: const GymOptions(pounds: true),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final panel = find.byType(QuickSetPanel);
+    final setPanel = t.widget<QuickSetPanel>(panel);
+    const originalKg = 40.025;
+    setPanel.onWeight(originalKg);
+    await t.pumpAndSettle();
+    await tap(t, '记下 88.2 lb × 8 次');
+
+    await tap(t, '已记 1 组 · 更正');
+    await tap(t, '第 1 组');
+    final fields = find.byType(TextFormField);
+    await t.enterText(fields.at(0), '-1');
+    await t.enterText(fields.at(1), '0');
+    await tap(t, '保存');
+    expect(find.text('请输入有效的非负重量'), findsOneWidget);
+    expect(find.text('请输入至少 1 次'), findsOneWidget);
+    expect(log.rows.single.reps, 8);
+    await t.enterText(fields.at(0), '88.2');
+    await t.enterText(fields.at(1), '7');
+    await tap(t, '保存');
+    expect(log.rows.single.kg, originalKg);
+    expect(log.rows.single.reps, 7);
+    expect(find.text('记下 88.2 lb × 7 次'), findsOneWidget);
+    await tap(t, '撤销');
+    expect(log.rows, isEmpty);
+    expect(find.text('已记 1 组 · 更正'), findsNothing);
+  });
+}
