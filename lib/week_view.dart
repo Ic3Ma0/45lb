@@ -192,7 +192,10 @@ class _WeekViewState extends State<WeekView> {
           for (final visit in Workout.group(
             widget.rows,
           ).where((w) => !trainingDay(w.sets.last.time).isBefore(days.first)))
-            workoutTile(visit, isActive: visit.id == activeId),
+            Semantics(
+              container: true,
+              child: workoutTile(visit, isActive: visit.id == activeId),
+            ),
         ],
       ],
     );

@@ -46,6 +46,10 @@ void main() {
 
     final activeRow = find.textContaining('进行中 · ');
     expect(activeRow, findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'^\d+ 月 \d+ 日 · 平板杠铃卧推\n进行中 · ')),
+      findsOneWidget,
+    );
     await tap(activeRow);
     expect(find.text('训练记录'), findsOneWidget);
     expect(find.text(exercise), findsOneWidget);
