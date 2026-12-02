@@ -33,6 +33,7 @@ class QuickSetPanel extends StatelessWidget {
     required this.onGoal,
     required this.onSave,
     required this.onUndo,
+    this.onEditSets,
     this.onNext,
   });
   final GymOptions options;
@@ -51,7 +52,7 @@ class QuickSetPanel extends StatelessWidget {
   final ValueChanged<double> onWeight;
   final ValueChanged<int> onReps, onGoal;
   final VoidCallback onSave, onUndo;
-  final VoidCallback? onNext;
+  final VoidCallback? onEditSets, onNext;
 
   Future<void> chooseWeight(BuildContext context) async {
     final weights = <double>{
@@ -371,6 +372,12 @@ class QuickSetPanel extends StatelessWidget {
                   ],
                 ),
               ),
+              if (onEditSets != null)
+                TextButton.icon(
+                  onPressed: writing ? null : onEditSets,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: Text('已记 $completed 组 · 更正'),
+                ),
               if (justSaved != null)
                 Row(
                   children: [

@@ -33,6 +33,17 @@ class TrainingSet {
     eventId: eventId,
   );
 
+  TrainingSet correct(double weight, int count) => TrainingSet(
+    exercise,
+    weight,
+    count,
+    time,
+    workout: workout,
+    finished: finished,
+    targetSets: targetSets,
+    eventId: eventId,
+  );
+
   String get weight =>
       kg == kg.truncateToDouble() ? kg.toInt().toString() : kg.toString();
   String get summary => '$weight kg × $reps 次';
