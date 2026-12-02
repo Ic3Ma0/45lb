@@ -108,7 +108,7 @@ class _ProgressViewState extends State<ProgressView> {
     final options = widget.options;
     final history = widget.data.visits.entries.map((e) {
       final days = [for (final visit in e.value) visit.date];
-      final values = [for (final visit in e.value) visit.best.kg];
+      final values = [for (final visit in e.value) visit.weightKg];
       final diff = values.last - values.first;
       return (
         name: e.key,

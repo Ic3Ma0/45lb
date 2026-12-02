@@ -11,12 +11,23 @@ DateTime trainingDay(DateTime time) {
 
 enum ProgressRecord { weight, reps }
 
+// Ignore arithmetic noise from conversion and step addition without rounding
+// to the displayed unit or changing the saved weight.
+double _progressWeight(double kg) => double.parse(kg.toStringAsFixed(9));
+
 class ProgressVisit {
-  const ProgressVisit(this.date, this.sets, this.best, this.record);
+  const ProgressVisit(
+    this.date,
+    this.sets,
+    this.best,
+    this.weightKg,
+    this.record,
+  );
 
   final DateTime date;
   final List<TrainingSet> sets;
   final TrainingSet best;
+  final double weightKg;
   final ProgressRecord? record;
 }
 
@@ -74,8 +85,12 @@ class TrainingOverview {
         (byExercise[set.exercise] ??= []).add(set);
       }
       for (final MapEntry(key: name, value: sets) in byExercise.entries) {
-        final best = sets.reduce(
-          (a, b) => b.kg > a.kg || (b.kg == a.kg && b.reps > a.reps) ? b : a,
+        final weighted = [
+          for (final set in sets) (set: set, kg: _progressWeight(set.kg)),
+        ];
+        final best = weighted.reduce(
+          (a, b) =>
+              b.kg > a.kg || (b.kg == a.kg && b.set.reps > a.set.reps) ? b : a,
         );
         final weight = priorWeight[name];
         final repsByWeight = priorReps.putIfAbsent(name, () => {});
@@ -83,16 +98,18 @@ class TrainingOverview {
         if (!date.isBefore(progressStart)) {
           final record = weight != null && best.kg > weight
               ? ProgressRecord.weight
-              : reps != null && best.reps > reps
+              : reps != null && best.set.reps > reps
               ? ProgressRecord.reps
               : null;
-          (visits[name] ??= []).add(ProgressVisit(date, sets, best, record));
+          (visits[name] ??= []).add(
+            ProgressVisit(date, sets, best.set, best.kg, record),
+          );
         }
         // Compare against earlier sessions, including sets outside the chart window.
         if (weight == null || best.kg > weight) priorWeight[name] = best.kg;
-        for (final set in sets) {
-          if (set.reps > (repsByWeight[set.kg] ?? -1)) {
-            repsByWeight[set.kg] = set.reps;
+        for (final (:set, :kg) in weighted) {
+          if (set.reps > (repsByWeight[kg] ?? -1)) {
+            repsByWeight[kg] = set.reps;
           }
         }
       }
