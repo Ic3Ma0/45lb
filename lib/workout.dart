@@ -1,0 +1,244 @@
+import 'dart:math' as math;
+
+import 'exercise_catalog.dart';
+import 'training_log.dart';
+
+enum TrainingFocus {
+  chest('胸'),
+  back('背'),
+  legs('腿'),
+  shoulders('肩'),
+  biceps('二头'),
+  triceps('三头'),
+  glutes('臀'),
+  core('核心');
+
+  const TrainingFocus(this.label);
+  final String label;
+
+  static TrainingFocus? fromStored(Object? value) {
+    if (value == '下肢') return legs;
+    return values.where((f) => f.label == value).firstOrNull;
+  }
+}
+
+enum LiftGoal {
+  strength('提升力量', 5, 8),
+  muscle('增长肌肉', 8, 12),
+  fitness('保持体能', 10, 15);
+
+  const LiftGoal(this.label, this.low, this.high);
+  final String label;
+  final int low, high;
+}
+
+class GymOptions {
+  const GymOptions({
+    this.goal = LiftGoal.muscle,
+    this.experience = '有些经验',
+    this.pounds = false,
+    this.days = const {1, 4, 6},
+    this.dayFocus = const {},
+    this.floorSelection = const {},
+    this.remind = false,
+    this.lockLog = false,
+    this.rest = 90,
+    this.cardio = const {'跑步机'},
+    this.custom = const {},
+    this.notes = const {},
+    this.steps = const {},
+  });
+  final String experience;
+  final LiftGoal goal;
+  final bool pounds, remind, lockLog;
+  final int rest;
+  final Set<int> days;
+  final Set<TrainingFocus> floorSelection;
+  final Map<int, TrainingFocus> dayFocus;
+  TrainingFocus? focusOn(int weekday) =>
+      days.contains(weekday) ? dayFocus[weekday] : null;
+  final Set<String> cardio;
+  final Map<String, CustomMachine> custom;
+  final Map<String, String> notes;
+  final Map<String, double> steps;
+  String get unit => pounds ? 'lb' : 'kg';
+  double display(double kg) => pounds ? kg * 2.20462262185 : kg;
+  double toKg(double value) => pounds ? value / 2.20462262185 : value;
+  String weight(double kg) =>
+      display(kg).toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
+  Map<String, dynamic> toJson() => {
+    'goal': goal.name,
+    'experience': experience,
+    'pounds': pounds,
+    'days': days.toList(),
+    'floorSelection': floorSelection.map((f) => f.label).toList(),
+    'dayFocus': {
+      for (final e in dayFocus.entries) e.key.toString(): e.value.label,
+    },
+    'remind': remind,
+    'lockLog': lockLog,
+    'rest': rest,
+    'cardio': cardio.toList(),
+    'custom': custom.map((k, v) => MapEntry(k, v.toJson())),
+    'notes': notes,
+    'steps': steps,
+  };
+  factory GymOptions.fromJson(Map<String, dynamic> m) => GymOptions(
+    goal:
+        LiftGoal.values.where((g) => g.name == m['goal']).firstOrNull ??
+        LiftGoal.muscle,
+    experience: m['experience'] ?? '有些经验',
+    pounds: m['pounds'] ?? false,
+    remind: m['remind'] ?? false,
+    lockLog: m['lockLog'] ?? false,
+    rest: m['rest'] ?? 90,
+    days: (m['days'] as List? ?? [1, 4, 6]).cast<int>().toSet(),
+    floorSelection:
+        (m['floorSelection'] is List ? m['floorSelection'] as List : const [])
+            .map(TrainingFocus.fromStored)
+            .whereType<TrainingFocus>()
+            .toSet(),
+    dayFocus: {
+      for (final e in (m['dayFocus'] as Map? ?? {}).entries)
+        if (int.tryParse(e.key.toString()) case final int d)
+          if (d >= 1 && d <= 7) d: ?TrainingFocus.fromStored(e.value),
+    },
+    cardio: (m['cardio'] as List? ?? ['跑步机']).cast<String>().toSet(),
+    notes: Map<String, String>.from(m['notes'] ?? {}),
+    steps: (m['steps'] as Map? ?? {}).map(
+      (k, v) => MapEntry(k as String, (v as num).toDouble()),
+    ),
+    custom: (m['custom'] as Map? ?? {}).map(
+      (k, v) => MapEntry(k as String, CustomMachine.fromJson(v)),
+    ),
+  );
+  GymOptions withChanges(Map<String, dynamic> changes) =>
+      GymOptions.fromJson({...toJson(), ...changes});
+  double stepFor(String name) => steps[name] ?? 5;
+}
+
+class CustomMachine {
+  const CustomMachine(this.region, this.kg, this.photo);
+  final String region, photo;
+  final double kg;
+  Map<String, dynamic> toJson() => {'region': region, 'kg': kg, 'photo': photo};
+  factory CustomMachine.fromJson(Map m) =>
+      CustomMachine(m['region'], (m['kg'] as num).toDouble(), m['photo'] ?? '');
+}
+
+String workoutKey(TrainingSet row) =>
+    row.workout ??
+    'old-${row.time.toLocal().toIso8601String().split('T').first}';
+
+class Workout {
+  Workout(this.id, this.sets);
+  final String id;
+  final List<TrainingSet> sets; // chronological
+  DateTime get start => DateTime.tryParse(id)?.toLocal() ?? sets.first.time;
+  DateTime get end => sets.last.finished ?? sets.last.time;
+  bool get finished =>
+      sets.first.workout == null || sets.any((s) => s.finished != null);
+  Map<String, int> get counts => {
+    for (final name in sets.map((s) => s.exercise).toSet())
+      name: sets.where((s) => s.exercise == name).length,
+  };
+  int get minutes => math.max(1, end.difference(start).inMinutes);
+  static List<Workout> group(Iterable<TrainingSet> rows) {
+    final buckets = <String, List<TrainingSet>>{};
+    for (final s in rows) {
+      (buckets[workoutKey(s)] ??= []).add(s);
+    }
+    final result = [
+      for (final e in buckets.entries)
+        Workout(e.key, e.value..sort((a, b) => a.time.compareTo(b.time))),
+    ];
+    return result..sort((a, b) => b.sets.last.time.compareTo(a.sets.last.time));
+  }
+
+  static Workout? active(Iterable<TrainingSet> rows, DateTime now) {
+    final last = group(rows).firstOrNull;
+    if (last == null ||
+        last.finished ||
+        now.difference(last.sets.last.time).inHours >= 12) {
+      return null;
+    }
+    return last;
+  }
+
+  Set<String> bests(Iterable<TrainingSet> all) {
+    final result = <String>{};
+    for (final name in counts.keys) {
+      final old = all
+          .where(
+            (s) =>
+                s.exercise == name &&
+                workoutKey(s) != id &&
+                s.time.isBefore(sets.first.time),
+          )
+          .map((s) => s.kg);
+      if (old.isNotEmpty &&
+          sets
+              .where((s) => s.exercise == name)
+              .any((s) => s.kg > old.reduce(math.max))) {
+        result.add(name);
+      }
+    }
+    return result;
+  }
+}
+
+class LoadAdvice {
+  const LoadAdvice(this.kg, this.status, this.near);
+  final double kg;
+  final String status;
+  final bool near;
+}
+
+LoadAdvice loadAdvice(
+  String name,
+  List<TrainingSet> rows,
+  GymOptions options, {
+  String? current,
+  int goalSets = 3,
+}) {
+  final visits = Workout.group(
+    rows.where((s) => s.exercise == name && workoutKey(s) != current),
+  );
+  if (visits.isEmpty) {
+    final initial =
+        options.custom[name]?.kg ??
+        catalog.where((e) => e.name == name).firstOrNull?.presetKg ??
+        0;
+    return LoadAdvice(
+      options.experience == '刚开始' && !options.custom.containsKey(name)
+          ? 0
+          : initial,
+      '首次校准',
+      false,
+    );
+  }
+  final last = visits.first.sets;
+  final weight = last.last.kg;
+  final working = last.where((s) => s.kg == weight).toList();
+  final goal = options.goal;
+  if (weight <= 0) return const LoadAdvice(0, '保持', false);
+  final step = options.stepFor(name);
+  final target = last.last.targetSets ?? goalSets;
+  if (working.length >= target && working.every((s) => s.reps >= goal.high)) {
+    return LoadAdvice(weight + step, '可加重', false);
+  }
+  bool rough(Workout w) {
+    if (w.sets.last.kg != weight) return false;
+    final working = w.sets.where((s) => s.kg == weight).toList();
+    return working.isNotEmpty && working.every((s) => s.reps < goal.low);
+  }
+
+  if (visits.length >= 2 && rough(visits[0]) && rough(visits[1])) {
+    return LoadAdvice(math.max(0, weight - step), '回调', false);
+  }
+  return LoadAdvice(
+    weight,
+    '保持',
+    working.length >= target && working.every((s) => s.reps >= goal.high - 1),
+  );
+}

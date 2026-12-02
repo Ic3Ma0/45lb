@@ -1,0 +1,300 @@
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'exercise_catalog.dart';
+import 'figure_picker.dart';
+import 'training_log.dart';
+import 'workout.dart';
+
+enum Muscle {
+  chest('胸', 6),
+  back('背', 6),
+  shoulders('肩', 4),
+  biceps('肱二头肌', 4),
+  triceps('肱三头肌', 4),
+  abs('核心', 4),
+  quads('股四头肌', 4),
+  hamstrings('腘绳肌', 4),
+  glutes('臀', 4),
+  calves('小腿', 4);
+
+  const Muscle(this.label, this.target);
+  final String label;
+  final int target;
+
+  TrainingFocus get floorFocus => switch (this) {
+    Muscle.chest => TrainingFocus.chest,
+    Muscle.back => TrainingFocus.back,
+    Muscle.quads || Muscle.hamstrings || Muscle.calves => TrainingFocus.legs,
+    Muscle.glutes => TrainingFocus.glutes,
+    Muscle.shoulders => TrainingFocus.shoulders,
+    Muscle.biceps => TrainingFocus.biceps,
+    Muscle.triceps => TrainingFocus.triceps,
+    Muscle.abs => TrainingFocus.core,
+  };
+}
+
+Muscle? primaryMuscle(Exercise e) {
+  if (e.name.contains('腿弯举') || e.name.contains('罗马尼亚')) {
+    return Muscle.hamstrings;
+  }
+  if (e.name.contains('提踵')) return Muscle.calves;
+  return switch (guideCategory(e)) {
+    GuideCategory.chest => Muscle.chest,
+    GuideCategory.back => Muscle.back,
+    GuideCategory.shoulders => Muscle.shoulders,
+    GuideCategory.abs => Muscle.abs,
+    GuideCategory.legs => Muscle.quads,
+    GuideCategory.glutes => Muscle.glutes,
+    GuideCategory.biceps => Muscle.biceps,
+    GuideCategory.triceps => Muscle.triceps,
+    null => switch (e.region) {
+      '手臂' => Muscle.biceps,
+      '小腿' => Muscle.calves,
+      '臀部' => Muscle.glutes,
+      '大腿后侧' => Muscle.hamstrings,
+      _ => null,
+    },
+  };
+}
+
+// A compound set contributes one set to its primary muscle and half to its assistants.
+const _assistants = <String, List<Muscle>>{
+  '平板杠铃卧推': [Muscle.triceps, Muscle.shoulders],
+  '上斜杠铃卧推': [Muscle.triceps, Muscle.shoulders],
+  '平板哑铃卧推': [Muscle.triceps, Muscle.shoulders],
+  '上斜哑铃卧推': [Muscle.triceps, Muscle.shoulders],
+  '坐姿器械推胸': [Muscle.triceps, Muscle.shoulders],
+  '上斜器械推胸': [Muscle.triceps, Muscle.shoulders],
+  '俯卧撑': [Muscle.triceps, Muscle.shoulders],
+  '杠铃俯身划船': [Muscle.biceps],
+  '单臂哑铃划船': [Muscle.biceps],
+  '坐姿绳索划船': [Muscle.biceps],
+  '器械高位划船': [Muscle.biceps],
+  '胸托 T 杠划船': [Muscle.biceps],
+  '高位下拉': [Muscle.biceps],
+  '引体向上': [Muscle.biceps],
+  '辅助引体向上': [Muscle.biceps],
+  '站姿杠铃推举': [Muscle.triceps],
+  '坐姿哑铃推举': [Muscle.triceps],
+  '器械推肩': [Muscle.triceps],
+  '杠铃深蹲': [Muscle.glutes],
+  '史密斯深蹲': [Muscle.glutes],
+  '器械腿举': [Muscle.glutes],
+  '哈克深蹲': [Muscle.glutes],
+  '钟摆深蹲': [Muscle.glutes],
+  '徒手深蹲': [Muscle.glutes],
+  '壶铃高脚杯深蹲': [Muscle.glutes],
+  '哑铃弓步蹲': [Muscle.glutes],
+  '杠铃罗马尼亚硬拉': [Muscle.glutes],
+};
+
+String setCount(num n) =>
+    n == n.truncate() ? n.toInt().toString() : n.toString();
+
+Map<Muscle, double> muscleCounts(
+  Iterable<TrainingSet> rows,
+  GymOptions options,
+) {
+  final entries = {
+    for (final e in exerciseChoices(rows.map((s) => s.exercise))) e.name: e,
+  };
+  final result = <Muscle, double>{};
+  for (final s in rows) {
+    final custom = options.custom[s.exercise];
+    final muscle = primaryMuscle(
+      custom == null
+          ? entries[s.exercise]!
+          : Exercise(s.exercise, custom.region, '自定义'),
+    );
+    if (muscle == null) continue;
+    result[muscle] = (result[muscle] ?? 0) + 1;
+    for (final other in _assistants[s.exercise] ?? const <Muscle>[]) {
+      if (other != muscle) result[other] = (result[other] ?? 0) + .5;
+    }
+  }
+  return result;
+}
+
+const gold = Color(0xffd8b776),
+    onTarget = Color(0xff75bd86),
+    nearly = Color(0xffe9aa56),
+    due = Color(0xffcd7573);
+Color balanceColor(Muscle m, num n) => n >= m.target
+    ? onTarget
+    : n >= m.target / 2
+    ? nearly
+    : due;
+
+// Coordinates follow the transparent silhouette of the packaged front/back renders.
+class BodyMap extends StatelessWidget {
+  const BodyMap({
+    super.key,
+    required this.figure,
+    required this.counts,
+    this.summary = false,
+    this.height = 160,
+  });
+  final DemoFigure figure;
+  final Map<Muscle, double> counts;
+  final bool summary;
+  final double height;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: height,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final back in [false, true])
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: AspectRatio(
+              aspectRatio: .412,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(
+                    back ? figure.back : figure.front,
+                    fit: BoxFit.fill,
+                  ),
+                  for (final m in Muscle.values)
+                    if (!summary || (counts[m] ?? 0) > 0)
+                      ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: height * .007,
+                          sigmaY: height * .009,
+                        ),
+                        child: ClipPath(
+                          clipper: _MuscleClip(m, back, figure),
+                          child: ColorFiltered(
+                            colorFilter: _light(
+                              summary ? gold : balanceColor(m, counts[m] ?? 0),
+                            ),
+                            child: Image.asset(
+                              back ? figure.back : figure.front,
+                              fit: BoxFit.fill,
+                            ),
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+// Tint the luminance of the original clay, retaining the lighting and texture.
+ColorFilter _light(Color c) => ColorFilter.matrix([
+  for (final channel in [c.r, c.g, c.b]) ...[
+    channel * 3.0,
+    0.0,
+    0.0,
+    0.0,
+    channel * 56,
+  ],
+  0,
+  0,
+  0,
+  0.94,
+  0,
+]);
+
+class _MuscleClip extends CustomClipper<Path> {
+  const _MuscleClip(this.m, this.back, this.figure);
+  final Muscle m;
+  final bool back;
+  final DemoFigure figure;
+  @override
+  Path getClip(Size s) {
+    final l = Path();
+    final arm = figure == DemoFigure.female ? .022 : 0.0;
+    switch (m) {
+      case Muscle.chest:
+        if (back) break;
+        l.moveTo(.485, .215);
+        l.quadraticBezierTo(.41, .209, .32, .231);
+        l.quadraticBezierTo(.28, .26, .343, .287);
+        l.quadraticBezierTo(.412, .30, .483, .273);
+        l.close();
+      case Muscle.back:
+        if (!back) break;
+        l.moveTo(.485, .174);
+        l.quadraticBezierTo(.42, .195, .264, .213);
+        l.quadraticBezierTo(.325, .26, .282, .285);
+        l.quadraticBezierTo(.32, .358, .466, .407);
+        l.quadraticBezierTo(.494, .314, .486, .224);
+        l.close();
+      case Muscle.shoulders:
+        l.moveTo(.287 + arm, .192);
+        l.quadraticBezierTo(.194 + arm, .189, .181 + arm, .252);
+        l.quadraticBezierTo(.206 + arm, .274, .274 + arm, .252);
+        l.quadraticBezierTo(.302 + arm, .227, .321 + arm, .211);
+        l.close();
+      case Muscle.biceps:
+      case Muscle.triceps:
+        if ((m == Muscle.biceps) == back) break;
+        l.moveTo(.191 + arm, .261);
+        l.quadraticBezierTo(.166 + arm, .279, .14 + arm, .346);
+        l.quadraticBezierTo(.174 + arm, .378, .211 + arm, .332);
+        l.quadraticBezierTo(.25 + arm, .28, .238 + arm, .255);
+        l.close();
+      case Muscle.abs:
+        if (back) break;
+        l.moveTo(.488, .302);
+        l.quadraticBezierTo(.424, .31, .337, .283);
+        l.quadraticBezierTo(.359, .34, .352, .392);
+        l.quadraticBezierTo(.4, .416, .482, .456);
+        l.quadraticBezierTo(.503, .391, .489, .315);
+        l.close();
+      case Muscle.quads:
+        if (back) break;
+        l.moveTo(.292, .467);
+        l.quadraticBezierTo(.245, .513, .284, .603);
+        l.quadraticBezierTo(.304, .674, .348, .678);
+        l.quadraticBezierTo(.371, .657, .397, .663);
+        l.quadraticBezierTo(.447, .61, .46, .542);
+        l.quadraticBezierTo(.395, .526, .292, .467);
+        l.close();
+      case Muscle.hamstrings:
+        if (!back) break;
+        l.moveTo(.296, .537);
+        l.quadraticBezierTo(.281, .605, .303, .675);
+        l.quadraticBezierTo(.32, .696, .351, .654);
+        l.quadraticBezierTo(.377, .655, .38, .68);
+        l.quadraticBezierTo(.433, .612, .453, .54);
+        l.quadraticBezierTo(.36, .56, .296, .537);
+        l.close();
+      case Muscle.glutes:
+        if (!back) break;
+        l.moveTo(.48, .436);
+        l.quadraticBezierTo(.406, .441, .302, .463);
+        l.quadraticBezierTo(.257, .502, .293, .533);
+        l.quadraticBezierTo(.38, .552, .472, .526);
+        l.quadraticBezierTo(.5, .483, .48, .436);
+        l.close();
+      case Muscle.calves:
+        if (!back) break;
+        l.moveTo(.323, .699);
+        l.quadraticBezierTo(.259, .72, .267, .778);
+        l.quadraticBezierTo(.277, .808, .316, .836);
+        l.quadraticBezierTo(.32, .812, .359, .791);
+        l.quadraticBezierTo(.402, .757, .37, .706);
+        l.quadraticBezierTo(.345, .725, .323, .699);
+        l.close();
+    }
+    final base = Matrix4.diagonal3Values(s.width, s.height, 1);
+    final mirror = Matrix4.identity()
+      ..translateByDouble(s.width, 0, 0, 1)
+      ..scaleByDouble(-s.width, s.height, 1, 1);
+    return l.transform(base.storage)
+      ..addPath(l.transform(mirror.storage), Offset.zero);
+  }
+
+  @override
+  bool shouldReclip(_MuscleClip old) =>
+      m != old.m || back != old.back || figure != old.figure;
+}

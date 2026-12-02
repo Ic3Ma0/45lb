@@ -1,0 +1,168 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'exercise_catalog.dart';
+
+import 'figure_picker.dart';
+import 'pose_demo.dart';
+
+const guideAsset = 'assets/exercise-guides/guides.json';
+
+void openExerciseGuide(
+  BuildContext context,
+  Exercise exercise,
+  DemoFigure figure,
+) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => ExerciseGuide(exercise: exercise, figure: figure),
+    ),
+  );
+}
+
+class GuideText {
+  const GuideText(this.target, this.steps, this.sourceId);
+  final String target;
+  final List<String> steps;
+  final String? sourceId;
+}
+
+Map<String, GuideText> parseGuides(String input) => {
+  for (final row in (jsonDecode(input) as List).cast<Map<String, dynamic>>())
+    row['name'] as String: GuideText(
+      row['target'] as String,
+      (row['steps'] as List).cast<String>(),
+      row['id'] as String?,
+    ),
+};
+
+class ExerciseGuide extends StatefulWidget {
+  const ExerciseGuide({
+    super.key,
+    required this.exercise,
+    required this.figure,
+  });
+  final DemoFigure figure;
+  final Exercise exercise;
+  @override
+  State<ExerciseGuide> createState() => _ExerciseGuideState();
+}
+
+class _ExerciseGuideState extends State<ExerciseGuide> {
+  late Future<Map<String, GuideText>> guides;
+  Future<Map<String, GuideText>> load() =>
+      DefaultAssetBundle.of(context)
+          .loadStructuredData(guideAsset, (text) async => parseGuides(text));
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    guides = load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.exercise;
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('动作指导')),
+      body: SafeArea(
+        child: FutureBuilder<Map<String, GuideText>>(
+          future: guides,
+          builder: (context, state) {
+            if (state.hasError) {
+              return Center(
+                child: TextButton(
+                  onPressed: () {
+                    setState(() {
+                      guides = load();
+                    });
+                  },
+                  child: const Text('动作说明读取失败，点此重试'),
+                ),
+              );
+            }
+            if (!state.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final guide = state.requireData[e.name];
+            if (guide == null) return const Center(child: Text('这个动作暂时没有指导。'));
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 600),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
+                  children: [
+                    Text(
+                      e.name,
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${e.region} · ${e.equipment}',
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      '主练肌群',
+                      style: TextStyle(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(guide.target, style: theme.textTheme.titleLarge),
+                    const Divider(height: 36),
+                    if (poseDemos[e.name] case final demo?)
+                      PoseDemo(demo: demo, figure: widget.figure)
+                    else ...[
+                      Text('动作步骤', style: theme.textTheme.titleLarge),
+                      for (final (index, step) in guide.steps.indexed)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 14),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 34,
+                                child: Text(
+                                  '${index + 1}.',
+                                  style: TextStyle(
+                                    color: theme.colorScheme.primary,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 17,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  step,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const Divider(height: 36),
+                      Text(
+                        guide.sourceId == null
+                            ? '步骤来源：45 LB 自编'
+                            : '步骤整理自 Exercises Dataset · #${guide.sourceId}（MIT）',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

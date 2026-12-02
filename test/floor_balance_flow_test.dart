@@ -1,0 +1,167 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:forty_five_lb/figure_picker.dart';
+import 'package:forty_five_lb/main.dart';
+import 'package:forty_five_lb/muscle_map.dart';
+import 'package:forty_five_lb/training_log.dart';
+import 'package:forty_five_lb/training_overview.dart';
+import 'package:forty_five_lb/workout.dart';
+
+import 'memory_figure_store.dart';
+import 'memory_training_stores.dart';
+
+void main() {
+  test('一次复合训练只记一组，Week 和 Floor 共用协同肌群覆盖', () {
+    final now = DateTime(2026, 11, 30, 12);
+    final d = TrainingOverview([TrainingSet('平板杠铃卧推', 30, 10, now)], now);
+    expect(d.setsPerDay[d.today], 1);
+    expect(d.coverage[Muscle.chest], 1);
+    expect(d.coverage[Muscle.triceps], .5);
+    expect(d.coverage[Muscle.biceps], isNull);
+    expect(
+      d.ranked({'哑铃'}, null, muscle: Muscle.biceps).map((e) => e.name),
+      isNot(contains('哑铃弯举')),
+    );
+    final configured = GymOptions.fromJson({
+      'days': [1, 2, 3, 4],
+      'dayFocus': {'1': '下肢', '2': '上肢', '3': '背', '4': '全身'},
+    });
+    expect(
+      GymOptions.fromJson(configured.toJson()).focusOn(1),
+      TrainingFocus.legs,
+    );
+    expect(configured.focusOn(2), isNull);
+    expect(
+      GymOptions.fromJson(configured.toJson()).focusOn(3),
+      TrainingFocus.back,
+    );
+    expect(configured.focusOn(4), isNull);
+    final legs = d.ranked({}, {TrainingFocus.legs}).map(primaryMuscle).toSet();
+    expect(legs, {Muscle.quads, Muscle.hamstrings, Muscle.calves});
+    expect(GymOptions.fromJson({}).focusOn(1), isNull);
+  });
+  testWidgets('多选草稿可取消，胸和三头各有推荐，重启后保留组合和主练组数', (t) async {
+    final gym = MemoryGym();
+    final log = MemoryLog()
+      ..rows = [TrainingSet('平板杠铃卧推', 40, 8, DateTime.now())];
+    Future<void> launch() async {
+      await t.pumpWidget(
+        TrainingApp(
+          gymStore: gym,
+          log: log,
+          figureStore: MemoryFigureStore(DemoFigure.male),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await launch();
+    await tap(find.text('选择部位'));
+    await tap(find.widgetWithText(OutlinedButton, '胸'));
+    expect(
+      t
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '应用选择'))
+          .onPressed,
+      isNull,
+    );
+    await tap(find.byTooltip('关闭'));
+    expect(find.text('胸 · 1 组'), findsOneWidget);
+    await tap(find.text('选择部位'));
+    await tap(find.widgetWithText(OutlinedButton, '三头'));
+    await tap(find.text('应用选择 · 2 个部位'));
+    expect(find.text('三头 · 0 组'), findsOneWidget);
+    expect(gym.options.floorSelection, {
+      TrainingFocus.chest,
+      TrainingFocus.triceps,
+    });
+    final triceps = find.text('绳索下压');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('绳索下压')),
+        matching: triceps,
+      ),
+      findsOneWidget,
+    );
+    await tap(triceps);
+    await tap(find.widgetWithText(FilledButton, '记下 5 kg × 8 次'));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+    await launch();
+    expect(find.text('胸 · 1 组'), findsOneWidget);
+    expect(find.text('三头 · 1 组'), findsOneWidget);
+    expect(find.text('2 组'), findsOneWidget);
+  });
+  testWidgets('器械占用可恢复，点击 Week 肌群能进入可用动作并完成目标组', (t) async {
+    final log = MemoryLog();
+    final gym = MemoryGym();
+    await t.pumpWidget(
+      TrainingApp(
+        log: log,
+        gymStore: gym,
+        figureStore: MemoryFigureStore(DemoFigure.male),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      if (f.evaluate().isEmpty) {
+        await t.scrollUntilVisible(
+          f,
+          170,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      if (f.hitTestable().evaluate().isEmpty) {
+        await t.dragUntilVisible(
+          f.hitTestable(),
+          find.byType(Scrollable).first,
+          const Offset(0, -160),
+        );
+        await t.pumpAndSettle();
+      }
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> switchFocus(String oldFocus, String newFocus) async {
+      await tap(find.text('选择部位'));
+      await tap(find.widgetWithText(OutlinedButton, oldFocus));
+      await tap(find.widgetWithText(OutlinedButton, newFocus));
+      await tap(find.text('应用选择 · 1 个部位'));
+    }
+
+    await switchFocus('胸', '背');
+    expect(find.text('杠铃俯身划船'), findsOneWidget);
+    expect(find.text('平板杠铃卧推'), findsNothing);
+    await switchFocus('背', '腿');
+    expect(find.text('杠铃深蹲'), findsOneWidget);
+    expect(find.text('杠铃俯身划船'), findsNothing);
+    await switchFocus('腿', '胸');
+    await tap(find.byTooltip('器械占用 · 平板杠铃卧推'));
+    await tap(find.text('训练凳 暂时被占用'));
+    expect(find.text('平板杠铃卧推'), findsNothing);
+    expect(gym.excluded, isEmpty);
+    await tap(find.text('训练凳 占用中'));
+    expect(find.text('平板杠铃卧推'), findsOneWidget);
+    await tap(find.text('Week'));
+    await tap(find.text('股四头肌'));
+    expect(find.text('主练 · 股四头肌'), findsOneWidget);
+    expect(find.text('平板杠铃卧推'), findsNothing);
+    await tap(find.text('坐姿腿屈伸'));
+    await tap(find.byTooltip('减少目标组数'));
+    await tap(find.byTooltip('减少目标组数'));
+    await tap(find.text('记下 5 kg × 8 次'));
+    await tap(find.text('目标组已完成 · 选下一台'));
+    expect(log.rows.single.exercise, '坐姿腿屈伸');
+    expect(find.text('腿 · 1 组'), findsOneWidget);
+  });
+}

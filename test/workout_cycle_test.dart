@@ -1,0 +1,138 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:forty_five_lb/figure_picker.dart';
+import 'package:forty_five_lb/main.dart';
+import 'package:forty_five_lb/training_log.dart';
+import 'package:forty_five_lb/workout.dart';
+
+import 'memory_figure_store.dart';
+import 'memory_training_stores.dart';
+
+void main() {
+  const name = '坐姿腿屈伸', opts = GymOptions();
+  List<TrainingSet> visit(int day, List<int> reps, {double kg = 25}) => [
+    for (var i = 0; i < reps.length; i++)
+      TrainingSet(
+        name,
+        kg,
+        reps[i],
+        DateTime(2026, 1, day, 11, i),
+        workout: DateTime(2026, 1, day, 11).toUtc().toIso8601String(),
+        targetSets: 3,
+      ),
+  ];
+  test('加重、接近、保持、连续两次回调按独立训练场次判定', () {
+    expect(loadAdvice(name, visit(1, [12, 12, 12]), opts).kg, 30);
+    expect(loadAdvice(name, visit(1, [12, 12]), opts).kg, 25);
+    expect(loadAdvice(name, visit(1, [11, 12, 12]), opts).near, isTrue);
+    expect(loadAdvice(name, visit(1, [6, 6, 7]), opts).kg, 25);
+    expect(
+      loadAdvice(name, [
+        ...visit(1, [6, 6, 7]),
+        ...visit(2, [5, 7, 6]),
+      ], opts).kg,
+      20,
+    );
+    expect(
+      loadAdvice(
+        name,
+        visit(1, [12, 12, 12]),
+        opts,
+        current: visit(1, [12]).first.workout,
+      ).kg,
+      5,
+    );
+    final pounds = opts.withChanges({'pounds': true});
+    expect(pounds.toKg(pounds.display(42.5)), closeTo(42.5, .00001));
+    expect(
+      Workout.group([
+        ...visit(1, [8, 9]),
+        ...visit(2, [9], kg: 30),
+      ]).first.bests([
+        ...visit(1, [8, 9]),
+        ...visit(2, [9], kg: 30),
+      ]),
+      {name},
+    );
+  });
+  test('锁屏事件与原记录合并，重复读取及保存不会重复记组', () async {
+    final dir = await Directory.systemTemp.createTemp('45lb-action-');
+    addTearDown(() => dir.delete(recursive: true));
+    final log = TrainingLog(directory: dir);
+    final old = visit(1, [8]).first;
+    await log.save([old]);
+    final inbox = await Directory('${dir.path}/lock-sets').create();
+    final event = TrainingSet(
+      name,
+      25,
+      9,
+      DateTime(2026, 1, 1, 13),
+      workout: old.workout,
+      eventId: 'set-1',
+    );
+    final payload = jsonEncode(event.toJson());
+    final file = File('${inbox.path}/set-1.json');
+    await file.writeAsString(payload);
+    for (var i = 0; i < 2; i++) {
+      expect(await log.read(), hasLength(2));
+    }
+    await log.save(await log.read());
+    expect(await file.exists(), isFalse);
+    await file.writeAsString(payload);
+    expect(await log.read(), hasLength(2));
+  });
+  testWidgets('结束训练后可从周记录重新查看当次摘要，已有磅制偏好仍用于录入', (t) async {
+    final log = MemoryLog();
+    final gym = MemoryGym()..options = const GymOptions(pounds: true);
+    await t.pumpWidget(
+      TrainingApp(
+        log: log,
+        gymStore: gym,
+        figureStore: MemoryFigureStore(DemoFigure.female),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(String text) async {
+      final f = find.text(text);
+      await t.ensureVisible(f);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    expect(find.text('训练记录'), findsNothing);
+    await tap('平板杠铃卧推');
+    await tap('记下 44.1 lb × 8 次');
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('训练记录'), findsNothing);
+    await tap('结束训练');
+    expect(find.text('训练完成'), findsOneWidget);
+    expect(log.rows.single.finished, isNotNull);
+    await tap('完成');
+    await tap('Week');
+    await t.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<bool>),
+        matching: find.text('训练'),
+      ),
+    );
+    await t.pumpAndSettle();
+    await tap('${DateTime.now().month} 月 ${DateTime.now().day} 日 · 平板杠铃卧推');
+    expect(find.text('分享训练卡'), findsOneWidget);
+    await tap('完成');
+    await tap('My gym');
+    expect(find.text('训练偏好'), findsNothing);
+    await tap('Floor');
+    final benchCard = find.text('平板杠铃卧推').last;
+    await t.ensureVisible(benchCard);
+    await t.tap(benchCard);
+    await t.pumpAndSettle();
+    expect(
+      find.widgetWithText(FilledButton, '记下 44.1 lb × 8 次'),
+      findsOneWidget,
+    );
+  });
+}
