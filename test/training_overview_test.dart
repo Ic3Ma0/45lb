@@ -7,6 +7,7 @@ import 'package:forty_five_lb/exercise_catalog.dart';
 import 'package:forty_five_lb/figure_picker.dart';
 import 'package:forty_five_lb/gym_equipment.dart';
 import 'package:forty_five_lb/main.dart';
+import 'package:forty_five_lb/progress_view.dart';
 import 'package:forty_five_lb/training_log.dart';
 import 'package:forty_five_lb/training_overview.dart';
 
@@ -16,7 +17,7 @@ import 'memory_figure_store.dart';
 import 'memory_training_stores.dart';
 
 void main() {
-  test('周与八周窗口独立，兼容旧记录，每场保留最后的工作重量', () {
+  test('周与八周窗口独立，兼容旧记录，每场按最重一组展示', () {
     final now = DateTime(2026, 11, 30, 12);
     TrainingSet row(String name, int offset, double kg) =>
         TrainingSet(name, kg, 8, DateTime(2026, 11, 30 + offset));
@@ -35,7 +36,8 @@ void main() {
     expect(data.setsPerGroup[GuideCategory.chest], 3);
     expect(data.unclassified, 1);
     expect(data.visits[legacyBench]!.length, 3);
-    expect(data.visits[legacyBench]![data.today]!.kg, 20);
+    expect(data.visits[legacyBench]!.last.date, data.today);
+    expect(data.visits[legacyBench]!.last.best.kg, 42.5);
     expect(
       data
           .ranked({'哑铃', '杠铃', '训练凳'}, {TrainingFocus.legs})
@@ -51,6 +53,61 @@ void main() {
     expect(data.ranked({}, null).take(3).any((e) => e.region == '胸部'), isFalse);
   });
 
+  test('Progress 按场次选重量与次数，严格比较此前同动作历史', () {
+    const name = '平板杠铃卧推';
+    final day = DateTime(2026, 11, 30);
+    TrainingSet set(DateTime start, double weight, int reps, int minute) =>
+        TrainingSet(
+          name,
+          weight,
+          reps,
+          start.add(Duration(minutes: minute)),
+          workout: start.toIso8601String(),
+        );
+    final outside = DateTime(2026, 9, 1, 8);
+    final early = day.add(const Duration(hours: 8));
+    final later = day.add(const Duration(hours: 12));
+    final tie = day.add(const Duration(hours: 15));
+    final fewer = day.add(const Duration(hours: 17));
+    final data = TrainingOverview([
+      set(fewer, 60, 1, 0),
+      set(tie, 60, 10, 0),
+      set(later, 60, 8, 5),
+      set(later, 60, 10, 0),
+      set(early, 40, 6, 5),
+      set(early, 60, 8, 0),
+      TrainingSet('深蹲', 100, 20, early, workout: early.toIso8601String()),
+      set(outside, 40, 6, 0),
+    ], day.add(const Duration(hours: 18)));
+    final visits = data.visits[name]!;
+    expect(visits.map((v) => v.date), [early, later, tie, fewer]);
+    expect(visits.map((v) => v.best.kg), [60, 60, 60, 60]);
+    expect(visits.map((v) => v.best.reps), [8, 10, 10, 1]);
+    expect(visits.map((v) => v.record), [
+      ProgressRecord.weight,
+      ProgressRecord.reps,
+      null,
+      null,
+    ]);
+    expect(visits.first.sets.map((s) => (s.kg, s.reps)), [(60, 8), (40, 6)]);
+  });
+
+  test('同重纪录比较所有历史组，而不只是过往场次的代表组', () {
+    const name = '平板杠铃卧推';
+    final today = DateTime(2026, 11, 30, 12);
+    final old = DateTime(2026, 9, 1, 8);
+    final data = TrainingOverview([
+      TrainingSet(name, 80, 1, old),
+      TrainingSet(name, 60, 12, old.add(const Duration(minutes: 5))),
+      TrainingSet(name, 60, 10, DateTime(2026, 11, 29, 8)),
+      TrainingSet(name, 60, 13, DateTime(2026, 11, 30, 8)),
+    ], today);
+    expect(data.visits[name]!.map((v) => v.record), [
+      null,
+      ProgressRecord.reps,
+    ]);
+  });
+
   test('器械配置保存后新实例可读回', () async {
     final dir = await Directory.systemTemp.createTemp('gym-store-');
     addTearDown(() => dir.delete(recursive: true));
@@ -60,20 +117,27 @@ void main() {
     expect(await GymStore(directory: dir).readExcluded(), {'坐姿腿屈伸机', '哑铃'});
   });
 
-  testWidgets('Progress 展开前说明每场最后一组重量，列表和明细都显示最后一组', (t) async {
+  testWidgets('Progress 展示代表组、纪录和较上场变化，图与场次均能打开组记录', (t) async {
     const exercise = '平板杠铃卧推';
-    final first = DateTime.now().subtract(const Duration(days: 1));
-    final last = first.add(const Duration(minutes: 5));
-    final finished = last.add(const Duration(minutes: 5));
-    final workout = first.toIso8601String();
-    TrainingSet record(double kg, int reps, DateTime time) => TrainingSet(
-      exercise,
-      kg,
-      reps,
-      time,
-      workout: workout,
-    ).finish(finished);
-    final log = MemoryLog()..rows = [record(40, 6, last), record(60, 8, first)];
+    final today = DateTime.now();
+    final first = DateTime(today.year, today.month, today.day - 2, 8);
+    final last = DateTime(today.year, today.month, today.day - 1, 8);
+    TrainingSet record(double kg, int reps, DateTime start, int minute) =>
+        TrainingSet(
+          exercise,
+          kg,
+          reps,
+          start.add(Duration(minutes: minute)),
+          workout: start.toIso8601String(),
+        ).finish(start.add(const Duration(minutes: 15)));
+    final log = MemoryLog()
+      ..rows = [
+        record(60, 8, last, 5),
+        record(60, 10, last, 0),
+        record(40, 6, first, 5),
+        record(60, 8, first, 0),
+        record(40, 6, first.subtract(const Duration(days: 60)), 0),
+      ];
     await t.pumpWidget(
       TrainingApp(
         log: log,
@@ -85,16 +149,38 @@ void main() {
     await t.tap(find.text('Progress'));
     await t.pumpAndSettle();
 
-    final title = find.text('每场最后一组重量 · 最近 8 周');
+    final title = find.text('每场最重一组 · 最近 8 周');
     expect(title.hitTestable(), findsOneWidget);
     expect(find.text('记录这个动作'), findsNothing);
-    expect(find.text('40 kg'), findsOneWidget);
+    expect(find.text('60 kg × 10 次'), findsOneWidget);
+    expect(find.text('60 kg 次数新高'), findsOneWidget);
+    expect(find.text('持平'), findsOneWidget);
 
     await t.tap(find.text(exercise));
     await t.pumpAndSettle();
-    expect(find.text('记录这个动作'), findsOneWidget);
-    expect(find.text('40 kg'), findsNWidgets(2));
-    expect(find.text('60 kg'), findsNothing);
+    expect(find.text('60 kg × 8 次 · 重量新高'), findsOneWidget);
+    final chart = find.byKey(const ValueKey('progress-chart-$exercise'));
+    final chartRect = t.getRect(chart);
+    await t.tapAt(Offset(chartRect.left + 3, chartRect.center.dy));
+    await t.pumpAndSettle();
+    final details = find.byType(BottomSheet);
+    Finder inSheet(String label) =>
+        find.descendant(of: details, matching: find.text(label));
+    expect(inSheet('60 kg × 8 次'), findsOneWidget);
+    expect(inSheet('40 kg × 6 次'), findsOneWidget);
+    expect(inSheet('60 kg × 10 次'), findsNothing);
+
+    await t.tap(find.byTooltip('关闭'));
+    await t.pumpAndSettle();
+    final lastVisit = find.text('60 kg × 10 次 · 60 kg 次数新高');
+    await t.ensureVisible(lastVisit);
+    await t.pumpAndSettle();
+    expect(lastVisit.hitTestable(), findsOneWidget);
+    await t.tap(lastVisit);
+    await t.pumpAndSettle();
+    expect(inSheet('60 kg × 10 次'), findsOneWidget);
+    expect(inSheet('60 kg × 8 次'), findsOneWidget);
+    expect(inSheet('40 kg × 6 次'), findsNothing);
   });
 
   testWidgets('从推荐记组并查看周统计、重量历史，修改器械后推荐同步更新', (t) async {
@@ -130,7 +216,13 @@ void main() {
     expect(find.text('1 组 · 1 个训练日'), findsOneWidget);
     await tap('Progress');
     await tap('平板杠铃卧推');
-    expect(find.text('20 kg'), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: find.byType(ProgressView),
+        matching: find.text('20 kg × 8 次'),
+      ),
+      findsNWidgets(2),
+    );
     await tap('My gym');
     await tap('可用器械');
     await tap('杠铃');
