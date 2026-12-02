@@ -60,6 +60,43 @@ void main() {
     expect(await GymStore(directory: dir).readExcluded(), {'坐姿腿屈伸机', '哑铃'});
   });
 
+  testWidgets('Progress 展开前说明每场最后一组重量，列表和明细都显示最后一组', (t) async {
+    const exercise = '平板杠铃卧推';
+    final first = DateTime.now().subtract(const Duration(days: 1));
+    final last = first.add(const Duration(minutes: 5));
+    final finished = last.add(const Duration(minutes: 5));
+    final workout = first.toIso8601String();
+    TrainingSet record(double kg, int reps, DateTime time) => TrainingSet(
+      exercise,
+      kg,
+      reps,
+      time,
+      workout: workout,
+    ).finish(finished);
+    final log = MemoryLog()..rows = [record(40, 6, last), record(60, 8, first)];
+    await t.pumpWidget(
+      TrainingApp(
+        log: log,
+        gymStore: MemoryGym(),
+        figureStore: MemoryFigureStore(DemoFigure.male),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Progress'));
+    await t.pumpAndSettle();
+
+    final title = find.text('每场最后一组重量 · 最近 8 周');
+    expect(title.hitTestable(), findsOneWidget);
+    expect(find.text('记录这个动作'), findsNothing);
+    expect(find.text('40 kg'), findsOneWidget);
+
+    await t.tap(find.text(exercise));
+    await t.pumpAndSettle();
+    expect(find.text('记录这个动作'), findsOneWidget);
+    expect(find.text('40 kg'), findsNWidgets(2));
+    expect(find.text('60 kg'), findsNothing);
+  });
+
   testWidgets('从推荐记组并查看周统计、重量历史，修改器械后推荐同步更新', (t) async {
     final log = MemoryLog();
     final gym = MemoryGym();

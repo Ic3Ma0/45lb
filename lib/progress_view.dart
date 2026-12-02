@@ -57,7 +57,7 @@ class _ProgressViewState extends State<ProgressView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('工作重量 · 最近 8 周'),
+        const Text('每场最后一组重量 · 最近 8 周'),
         const SizedBox(height: 12),
         Wrap(
           spacing: 5,
