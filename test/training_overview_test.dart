@@ -220,6 +220,7 @@ void main() {
   for (final (entered, start, step, label) in [
     ('70', '65', 5.0, '70 lb'),
     ('397.08', '396.98', 0.1, '397.1 lb'),
+    ('40.85', '35.85', 5.0, '40.9 lb'),
   ]) {
     testWidgets('Progress 对手输和加档记下的 $entered lb 使用相同的重量', (t) async {
       const exercise = '平板杠铃卧推';
@@ -266,7 +267,7 @@ void main() {
       await tap(find.text(exercise));
       await enterWeight(start);
       await tap(find.byTooltip('增加重量'));
-      await tap(find.text('记下 $label × 8 次'));
+      await tap(find.text('记下 ${pounds.weight(incremented)} lb × 8 次'));
       expect(log.rows.first.kg, incremented);
       await t.pageBack();
       await t.pumpAndSettle();
@@ -277,12 +278,15 @@ void main() {
       expect(inProgress('1 持平'), findsOneWidget);
 
       await tap(find.text(exercise));
+      expect(inProgress('$label × 8 次'), findsNWidgets(3));
       await tap(find.text('记录这个动作'));
       await enterWeight(entered);
       await tap(find.byTooltip('增加次数'));
       await tap(find.byTooltip('增加次数'));
-      await tap(find.text('记下 $label × 10 次'));
+      await tap(find.text('记下 ${pounds.weight(manual)} lb × 10 次'));
       expect(log.rows.first.kg, manual);
+      expect(log.rows[1].kg, incremented);
+      expect(log.rows.last.kg, manual);
       expect(log.rows.first.workout, log.rows[1].workout);
       await t.pageBack();
       await t.pumpAndSettle();

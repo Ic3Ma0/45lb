@@ -35,16 +35,38 @@ class _ProgressViewState extends State<ProgressView> {
   String filter = '全部';
   String? open;
 
-  String _weight(double kg) =>
-      '${widget.options.weight(kg)} ${widget.options.unit}';
+  String _weight(double kg, [Map<double, String>? labels]) =>
+      labels?[kg] ?? '${widget.options.weight(kg)} ${widget.options.unit}';
 
-  String _setLabel(TrainingSet set) => '${_weight(set.kg)} × ${set.reps} 次';
+  Map<double, String> _weightLabels(List<ProgressVisit> visits) {
+    final weights = {
+      for (final visit in visits)
+        for (final set in visit.sets) set.kg,
+    }.toList()..sort((a, b) => b.compareTo(a));
+    final labels = <double, String>{};
+    double? previous;
+    var label = '';
+    for (final kg in weights) {
+      // Keep equivalent neighbors on one side of a display rounding boundary.
+      // This map is only used to format labels, never to compare records.
+      if (previous == null || compareProgressWeight(kg, previous) != 0) {
+        label = _weight(kg);
+      }
+      labels[kg] = label;
+      previous = kg;
+    }
+    return labels;
+  }
 
-  String? _recordLabel(ProgressVisit visit) => switch (visit.record) {
-    ProgressRecord.weight => '重量新高',
-    ProgressRecord.reps => '${_weight(visit.best.kg)} 次数新高',
-    null => null,
-  };
+  String _setLabel(TrainingSet set, Map<double, String> labels) =>
+      '${_weight(set.kg, labels)} × ${set.reps} 次';
+
+  String? _recordLabel(ProgressVisit visit, Map<double, String> labels) =>
+      switch (visit.record) {
+        ProgressRecord.weight => '重量新高',
+        ProgressRecord.reps => '${_weight(visit.best.kg, labels)} 次数新高',
+        null => null,
+      };
 
   String _dateLabel(ProgressVisit visit) {
     final date = visit.date;
@@ -64,7 +86,11 @@ class _ProgressViewState extends State<ProgressView> {
     return '${current > previous ? '+' : ''}${((current / previous - 1) * 100).round()}%';
   }
 
-  void _showVisit(String name, ProgressVisit visit) {
+  void _showVisit(
+    String name,
+    ProgressVisit visit,
+    Map<double, String> labels,
+  ) {
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -95,7 +121,7 @@ class _ProgressViewState extends State<ProgressView> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text('第 ${index + 1} 组'),
-                trailing: Text(_setLabel(set)),
+                trailing: Text(_setLabel(set, labels)),
               ),
           ],
         ),
@@ -110,12 +136,14 @@ class _ProgressViewState extends State<ProgressView> {
       final days = [for (final visit in e.value) visit.date];
       final values = [for (final visit in e.value) visit.weightKg];
       final change = compareProgressWeight(values.last, values.first);
+      final labels = _weightLabels(e.value);
       return (
         name: e.key,
         visits: e.value,
         days: days,
         values: values,
-        record: _recordLabel(e.value.last),
+        labels: labels,
+        record: _recordLabel(e.value.last, labels),
         state: days.length == 1
             ? '首次'
             : change > 0
@@ -184,7 +212,7 @@ class _ProgressViewState extends State<ProgressView> {
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(_setLabel(e.visits.last.best)),
+                      Text(_setLabel(e.visits.last.best, e.labels)),
                       if (e.record case final label?)
                         Text(label, style: const TextStyle(color: gold)),
                     ],
@@ -239,7 +267,7 @@ class _ProgressViewState extends State<ProgressView> {
                               options,
                             );
                             return Text(
-                              '下次起始建议 · ${options.weight(advice.kg)} ${options.unit} · ${advice.status}',
+                              '下次起始建议 · ${_weight(advice.kg, e.labels)} · ${advice.status}',
                             );
                           },
                         ),
@@ -271,7 +299,11 @@ class _ProgressViewState extends State<ProgressView> {
                                           tap.localPosition,
                                         );
                                         if (point != null) {
-                                          _showVisit(e.name, e.visits[point]);
+                                          _showVisit(
+                                            e.name,
+                                            e.visits[point],
+                                            e.labels,
+                                          );
                                         }
                                       },
                                       child: CustomPaint(painter: chart),
@@ -302,12 +334,12 @@ class _ProgressViewState extends State<ProgressView> {
                             title: Text(_dateLabel(visit)),
                             subtitle: Text(
                               [
-                                _setLabel(visit.best),
-                                ?_recordLabel(visit),
+                                _setLabel(visit.best, e.labels),
+                                ?_recordLabel(visit, e.labels),
                               ].join(' · '),
                             ),
                             trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _showVisit(e.name, visit),
+                            onTap: () => _showVisit(e.name, visit, e.labels),
                           ),
                       ],
                     ),
