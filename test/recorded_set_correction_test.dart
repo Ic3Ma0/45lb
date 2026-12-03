@@ -22,6 +22,80 @@ Future<void> tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('休息结束后就地撤回第 5 组，续练和 Week 保留原来的 4 组', (t) async {
+    t.view.physicalSize = const Size(360, 786);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final start = DateTime.now().subtract(const Duration(minutes: 5));
+    final original = [
+      for (var i = 3; i >= 0; i--)
+        TrainingSet(
+          bench,
+          70,
+          8,
+          start.add(Duration(minutes: i)),
+          workout: start.toUtc().toIso8601String(),
+          targetSets: 4,
+        ),
+    ];
+    final log = MemoryLog()..rows = original;
+    Future<void> open(MemoryLog store) async {
+      await t.pumpWidget(
+        TrainingApp(
+          log: store,
+          gymStore: MemoryGym()..options = const GymOptions(rest: 1),
+          figureStore: MemoryFigureStore(DemoFigure.male),
+        ),
+      );
+      await t.pumpAndSettle();
+      await tap(t, '继续 · $bench');
+    }
+
+    await open(log);
+    final save = find.text('记下 70 kg × 8 次');
+    await t.tap(save.hitTestable());
+    await t.pumpAndSettle();
+    expect(find.text('今日已记 5 组'), findsOneWidget);
+    expect(log.rows.skip(1), original);
+    // The rest timer uses wall-clock time.
+    await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('休息结束'), findsOneWidget);
+    final undo = find.text('撤回上一组').hitTestable();
+    expect(t.getBottomLeft(undo).dy, lessThan(t.getTopLeft(save).dy));
+    await t.tap(undo);
+    await t.pumpAndSettle();
+    expect(find.text('今日已记 4 组'), findsOneWidget);
+    expect(find.text('4 组'), findsOneWidget);
+    expect(find.text('撤回上一组'), findsNothing);
+    expect(log.rows, original);
+
+    final restored = await t.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('undo-set-');
+      try {
+        await TrainingLog(directory: dir).save(log.rows);
+        return await TrainingLog(directory: dir).read();
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+    expect(restored!.map((s) => s.toJson()), original.map((s) => s.toJson()));
+    await t.pumpWidget(const SizedBox());
+    await open(MemoryLog()..rows = restored);
+    expect(find.text('已记 4 组 · 更正'), findsOneWidget);
+    expect(find.text('4 组'), findsOneWidget);
+    await tap(t, 'Week');
+    await t.tap(
+      find.descendant(
+        of: find.byType(SegmentedButton<bool>),
+        matching: find.text('训练'),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('4 组 · 1 个动作'), findsOneWidget);
+  });
+
   testWidgets('只更正选中的组，续练、训练小结和下次建议读取更正后的数据', (t) async {
     t.view.physicalSize = const Size(430, 932);
     t.view.devicePixelRatio = 1;
@@ -284,7 +358,7 @@ void main() {
     await t.enterText(fields.at(0), '90.125');
     await tap(t, '保存');
     expect(log.rows.single.kg, const GymOptions(pounds: true).toKg(90.125));
-    await tap(t, '撤销');
+    await tap(t, '撤回上一组');
     expect(log.rows, isEmpty);
     expect(find.text('已记 1 组 · 更正'), findsNothing);
   });
