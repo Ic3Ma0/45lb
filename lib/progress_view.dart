@@ -13,6 +13,8 @@ import 'training_overview.dart';
 import 'training_log.dart';
 import 'workout.dart';
 
+const _chartMarkerSize = 44.0;
+
 class ProgressView extends StatefulWidget {
   const ProgressView({
     super.key,
@@ -86,44 +88,178 @@ class _ProgressViewState extends State<ProgressView> {
     return '${current > previous ? '+' : ''}${((current / previous - 1) * 100).round()}%';
   }
 
+  Future<T?> _showSheet<T>(
+    String title,
+    List<Widget> Function(BuildContext) content,
+  ) => showModalBottomSheet<T>(
+    context: context,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      top: false,
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              IconButton(
+                tooltip: '关闭',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          ...content(context),
+        ],
+      ),
+    ),
+  );
+
   void _showVisit(
     String name,
     ProgressVisit visit,
     Map<double, String> labels,
   ) {
-    showModalBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          children: [
-            Row(
+    _showSheet<void>(
+      '本场组记录',
+      (_) => [
+        Text('$name · ${_dateLabel(visit)}'),
+        for (final (index, set) in visit.sets.indexed)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('第 ${index + 1} 组'),
+            trailing: Text(_setLabel(set, labels)),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _selectChartVisit(
+    String name,
+    List<ProgressVisit> visits,
+    _ChartMarker marker,
+    Map<double, String> labels,
+  ) async {
+    if (marker.indices.length == 1) {
+      _showVisit(name, visits[marker.indices.single], labels);
+      return;
+    }
+    final choices = [for (final i in marker.indices.reversed) visits[i]];
+    final times = choices.map(_dateLabel).toList();
+    final counts = <String, int>{};
+    for (final time in times) {
+      counts.update(time, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final seen = <String, int>{};
+    final titles = [
+      for (final time in times)
+        counts[time] == 1
+            ? time
+            : '$time · 第 ${seen.update(time, (n) => n + 1, ifAbsent: () => 1)} 场',
+    ];
+    final selected = await _showSheet<ProgressVisit>(
+      '选择训练场次',
+      (context) => [
+        Text('$name · ${choices.length} 场训练'),
+        for (final (index, visit) in choices.indexed)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(titles[index]),
+            subtitle: Text(_setLabel(visit.best, labels)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.pop(context, visit),
+          ),
+      ],
+    );
+    if (mounted && selected != null) _showVisit(name, selected, labels);
+  }
+
+  Widget _expandedChart(
+    String name,
+    List<ProgressVisit> visits,
+    List<DateTime> days,
+    List<double> values,
+    Map<double, String> labels,
+  ) {
+    return SizedBox(
+      key: ValueKey('progress-chart-$name'),
+      height: 82,
+      child: LayoutBuilder(
+        builder: (_, constraints) => TweenAnimationBuilder<double>(
+          key: ValueKey(name),
+          tween: Tween(begin: 0, end: 1),
+          duration: effectDuration(context, 850),
+          curve: Curves.easeOutCubic,
+          builder: (_, t, _) {
+            final chart = _Chart(values, grid: true, dates: days, reveal: t);
+            final size = constraints.biggest;
+            final markers = chart.markers(size, chart.points(size));
+            void select(_ChartMarker marker) =>
+                _selectChartVisit(name, visits, marker, labels);
+            return Stack(
+              fit: StackFit.expand,
               children: [
-                Expanded(
-                  child: Text(
-                    '本场组记录',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onTapUp: (tap) {
+                    final marker = chart.markerNear(
+                      size,
+                      markers,
+                      tap.localPosition,
+                    );
+                    if (marker != null) select(marker);
+                  },
+                  child: CustomPaint(painter: chart),
                 ),
-                IconButton(
-                  tooltip: '关闭',
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close),
-                ),
+                for (final marker in markers)
+                  if (marker.indices.length > 1 && chart.visible(size, marker))
+                    Positioned.fromRect(
+                      rect: Rect.fromCenter(
+                        center: marker.center,
+                        width: _chartMarkerSize,
+                        height: _chartMarkerSize,
+                      ),
+                      child: Tooltip(
+                        message: '选择 ${marker.indices.length} 场训练',
+                        child: TextButton(
+                          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                          onPressed: () => select(marker),
+                          child: DecoratedBox(
+                            decoration: const ShapeDecoration(
+                              shape: StadiumBorder(),
+                              color: brassHighlight,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                marker.indices.length > 99
+                                    ? '99+'
+                                    : '${marker.indices.length}',
+                                style: const TextStyle(
+                                  color: Color(0xff211a0e),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
               ],
-            ),
-            Text('$name · ${_dateLabel(visit)}'),
-            for (final (index, set) in visit.sets.indexed)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('第 ${index + 1} 组'),
-                trailing: Text(_setLabel(set, labels)),
-              ),
-          ],
+            );
+          },
         ),
       ),
     );
@@ -272,45 +408,12 @@ class _ProgressViewState extends State<ProgressView> {
                           },
                         ),
                         const SizedBox(height: 12),
-                        SizedBox(
-                          key: ValueKey('progress-chart-${e.name}'),
-                          height: 82,
-                          child: LayoutBuilder(
-                            builder: (_, constraints) =>
-                                TweenAnimationBuilder<double>(
-                                  key: ValueKey(e.name),
-                                  tween: Tween(begin: 0, end: 1),
-                                  duration: effectDuration(context, 850),
-                                  curve: Curves.easeOutCubic,
-                                  builder: (_, t, _) {
-                                    final chart = _Chart(
-                                      e.values,
-                                      grid: true,
-                                      dates: e.days,
-                                      reveal: t,
-                                    );
-                                    final size = constraints.biggest;
-                                    return GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      excludeFromSemantics: true,
-                                      onTapUp: (tap) {
-                                        final point = chart.pointNear(
-                                          size,
-                                          tap.localPosition,
-                                        );
-                                        if (point != null) {
-                                          _showVisit(
-                                            e.name,
-                                            e.visits[point],
-                                            e.labels,
-                                          );
-                                        }
-                                      },
-                                      child: CustomPaint(painter: chart),
-                                    );
-                                  },
-                                ),
-                          ),
+                        _expandedChart(
+                          e.name,
+                          e.visits,
+                          e.days,
+                          e.values,
+                          e.labels,
                         ),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -319,7 +422,7 @@ class _ProgressViewState extends State<ProgressView> {
                             Text('${e.days.last.month}/${e.days.last.day}'),
                           ],
                         ),
-                        const Text('点圆点或下方场次查看各组'),
+                        const Text('点圆点看各组，点数字选场次，也可点下方列表'),
                         Align(
                           alignment: Alignment.centerLeft,
                           child: TextButton.icon(
@@ -351,6 +454,8 @@ class _ProgressViewState extends State<ProgressView> {
     );
   }
 }
+
+typedef _ChartMarker = ({Offset anchor, Offset center, List<int> indices});
 
 class _Chart extends CustomPainter {
   const _Chart(this.values, {this.grid = false, this.dates, this.reveal = 1});
@@ -385,14 +490,46 @@ class _Chart extends CustomPainter {
     return points;
   }
 
-  int? pointNear(Size size, Offset tap) {
-    int? nearest;
+  List<_ChartMarker> markers(Size size, List<Offset> points) {
+    final result = <_ChartMarker>[];
+    final insetX = math.min(14.0, size.width / 2);
+    final insetY = math.min(14.0, size.height / 2);
+    // Start at the newest point so a cluster stays near the latest visit it
+    // represents. Only touch targets are grouped; the line keeps its time scale.
+    for (var i = points.length - 1; i >= 0; i--) {
+      final anchor = points[i];
+      final center = Offset(
+        anchor.dx.clamp(insetX, size.width - insetX),
+        anchor.dy.clamp(insetY, size.height - insetY),
+      );
+      final near = result
+          .where(
+            (m) =>
+                (m.center - center).distanceSquared <
+                _chartMarkerSize * _chartMarkerSize,
+          )
+          .firstOrNull;
+      if (near == null) {
+        result.add((anchor: anchor, center: center, indices: [i]));
+      } else {
+        near.indices.add(i);
+      }
+    }
+    return result;
+  }
+
+  bool visible(Size size, _ChartMarker marker) =>
+      marker.anchor.dx <= size.width * reveal;
+
+  _ChartMarker? markerNear(Size size, List<_ChartMarker> markers, Offset tap) {
+    _ChartMarker? nearest;
     var bestDistance = 24.0 * 24;
-    for (final (i, point) in points(size).indexed) {
-      if (point.dx > size.width * reveal) continue;
+    for (final marker in markers) {
+      if (!visible(size, marker)) continue;
+      final point = marker.indices.length == 1 ? marker.anchor : marker.center;
       final distance = (tap - point).distanceSquared;
       if (distance < bestDistance) {
-        nearest = i;
+        nearest = marker;
         bestDistance = distance;
       }
     }
@@ -417,7 +554,11 @@ class _Chart extends CustomPainter {
     final path = Path();
     final chartPoints = points(s);
     Offset? prev;
-    for (final point in chartPoints) {
+    final targets = grid ? markers(s, chartPoints) : const <_ChartMarker>[];
+    final dots = grid
+        ? targets.where((m) => m.indices.length == 1).map((m) => m.anchor)
+        : chartPoints;
+    for (final point in dots) {
       if (prev != null) {
         final corner = Offset(point.dx, prev.dy);
         path.lineTo(corner.dx, corner.dy);
@@ -458,7 +599,7 @@ class _Chart extends CustomPainter {
     for (final point in chartPoints) {
       c.drawCircle(point, grid ? 2.4 : 1.2, p);
     }
-    if (grid) {
+    if (grid && targets.first.indices.length == 1) {
       c.drawCircle(
         chartPoints.last,
         6,

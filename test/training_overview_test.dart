@@ -217,6 +217,77 @@ void main() {
     expect(inSheet('40 kg × 6 次'), findsNothing);
   });
 
+  testWidgets('Progress 在窄屏点重叠标记可以选中同日每场训练', (t) async {
+    const exercise = '平板杠铃卧推';
+    const options = GymOptions();
+    final rows = [
+      for (final (date, reps) in [
+        (DateTime(2026, 10, 15, 10), 6),
+        (DateTime(2026, 12, 2, 10), 8),
+        (DateTime(2026, 12, 2, 10, 30), 9),
+        (DateTime(2026, 12, 2, 11), 10),
+      ])
+        TrainingSet(
+          exercise,
+          60,
+          reps,
+          date,
+          workout: date.toIso8601String(),
+        ).finish(date.add(const Duration(minutes: 5))),
+    ];
+    await t.binding.setSurfaceSize(const Size(390, 800));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            children: [
+              ProgressView(
+                data: TrainingOverview(rows, DateTime(2026, 12, 3), options),
+                figure: DemoFigure.male,
+                options: options,
+                rows: rows,
+                onTrain: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text(exercise));
+    await t.pumpAndSettle();
+    final chart = find.byKey(const ValueKey('progress-chart-$exercise'));
+    final chartRect = t.getRect(chart);
+    final sheet = find.byType(BottomSheet);
+    Finder inSheet(String label) =>
+        find.descendant(of: sheet, matching: find.text(label));
+
+    for (final (time, reps) in [('10:30', 9), ('10:00', 8), ('11:00', 10)]) {
+      await t.tapAt(Offset(chartRect.right - 12, chartRect.center.dy));
+      await t.pumpAndSettle();
+      expect(inSheet('选择训练场次'), findsOneWidget);
+      expect(
+        find.descendant(of: chart, matching: find.text('3')),
+        findsOneWidget,
+      );
+      expect(inSheet('10 月 15 日 10:00'), findsNothing);
+      await t.tap(inSheet('12 月 2 日 $time'));
+      await t.pumpAndSettle();
+      expect(inSheet('本场组记录'), findsOneWidget);
+      expect(inSheet('$exercise · 12 月 2 日 $time'), findsOneWidget);
+      expect(inSheet('60 kg × $reps 次'), findsOneWidget);
+      await t.tap(find.byTooltip('关闭'));
+      await t.pumpAndSettle();
+    }
+
+    await t.tapAt(Offset(chartRect.left + 3, chartRect.center.dy));
+    await t.pumpAndSettle();
+    expect(inSheet('本场组记录'), findsOneWidget);
+    expect(inSheet('选择训练场次'), findsNothing);
+    expect(inSheet('60 kg × 6 次'), findsOneWidget);
+  });
+
   for (final (entered, start, step, label) in [
     ('70', '65', 5.0, '70 lb'),
     ('397.08', '396.98', 0.1, '397.1 lb'),
