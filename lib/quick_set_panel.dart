@@ -378,6 +378,14 @@ class QuickSetPanel extends StatelessWidget {
                   icon: const Icon(Icons.edit_outlined),
                   label: Text('已记 $completed 组 · 更正'),
                 ),
+              if (completed >= goal && onNext != null)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.arrow_forward),
+                  onPressed: writing ? null : onNext,
+                  label: const Text('目标组已完成 · 选下一台'),
+                ),
+              if (error != null)
+                Text(error!, style: TextStyle(color: colors.error)),
               if (justSaved != null)
                 Row(
                   children: [
@@ -387,20 +395,13 @@ class QuickSetPanel extends StatelessWidget {
                         child: Text(best ? '🏅 个人重量新高' : '已记下这一组'),
                       ),
                     ),
-                    TextButton(
+                    OutlinedButton.icon(
                       onPressed: writing ? null : onUndo,
-                      child: const Text('撤销'),
+                      icon: const Icon(Icons.undo),
+                      label: const Text('撤回上一组'),
                     ),
                   ],
                 ),
-              if (completed >= goal && onNext != null)
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.arrow_forward),
-                  onPressed: writing ? null : onNext,
-                  label: const Text('目标组已完成 · 选下一台'),
-                ),
-              if (error != null)
-                Text(error!, style: TextStyle(color: colors.error)),
               SetConfirmation(
                 savedAt: justSaved?.time,
                 child: FilledButton(

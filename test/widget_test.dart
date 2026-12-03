@@ -63,7 +63,7 @@ void main() {
     final first = log.rows.first;
     await tap(save);
     expect(log.rows.length, 4);
-    await tap(find.text('撤销'));
+    await tap(find.text('撤回上一组'));
     expect(log.rows, [first, squat, bench]);
     await tap(find.text('换动作'));
     await tap(find.widgetWithText(ActionChip, '深蹲'));
