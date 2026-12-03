@@ -554,11 +554,7 @@ class _Chart extends CustomPainter {
     final path = Path();
     final chartPoints = points(s);
     Offset? prev;
-    final targets = grid ? markers(s, chartPoints) : const <_ChartMarker>[];
-    final dots = grid
-        ? targets.where((m) => m.indices.length == 1).map((m) => m.anchor)
-        : chartPoints;
-    for (final point in dots) {
+    for (final point in chartPoints) {
       if (prev != null) {
         final corner = Offset(point.dx, prev.dy);
         path.lineTo(corner.dx, corner.dy);
@@ -596,7 +592,11 @@ class _Chart extends CustomPainter {
     );
     c.drawPath(path, p);
     p.style = PaintingStyle.fill;
-    for (final point in chartPoints) {
+    final targets = grid ? markers(s, chartPoints) : const <_ChartMarker>[];
+    final dots = grid
+        ? targets.where((m) => m.indices.length == 1).map((m) => m.anchor)
+        : chartPoints;
+    for (final point in dots) {
       c.drawCircle(point, grid ? 2.4 : 1.2, p);
     }
     if (grid && targets.first.indices.length == 1) {
