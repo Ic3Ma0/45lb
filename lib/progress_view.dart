@@ -168,13 +168,30 @@ class _ProgressViewState extends State<ProgressView> {
       '选择训练场次',
       (context) => [
         Text('$name · ${choices.length} 场训练'),
+        const SizedBox(height: 8),
         for (final (index, visit) in choices.indexed)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(titles[index]),
-            subtitle: Text(_setLabel(visit.best, labels)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.pop(context, visit),
+          LitCard(
+            featured: true,
+            child: Semantics(
+              button: true,
+              child: InkWell(
+                overlayColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.pressed)
+                      ? brassHighlight.withValues(alpha: .22)
+                      : null,
+                ),
+                onTap: () => Navigator.pop(context, visit),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                  title: Text(titles[index]),
+                  subtitle: Text(_setLabel(visit.best, labels)),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: brassHighlight,
+                  ),
+                ),
+              ),
+            ),
           ),
       ],
     );

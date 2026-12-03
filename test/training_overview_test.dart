@@ -8,6 +8,7 @@ import 'package:forty_five_lb/figure_picker.dart';
 import 'package:forty_five_lb/gym_equipment.dart';
 import 'package:forty_five_lb/main.dart';
 import 'package:forty_five_lb/progress_view.dart';
+import 'package:forty_five_lb/training_effects.dart';
 import 'package:forty_five_lb/training_log.dart';
 import 'package:forty_five_lb/training_overview.dart';
 
@@ -263,16 +264,49 @@ void main() {
     Finder inSheet(String label) =>
         find.descendant(of: sheet, matching: find.text(label));
 
-    for (final (time, reps) in [('10:30', 9), ('10:00', 8), ('11:00', 10)]) {
+    Future<void> openChooser() async {
       await t.tapAt(Offset(chartRect.right - 12, chartRect.center.dy));
       await t.pumpAndSettle();
       expect(inSheet('选择训练场次'), findsOneWidget);
+      expect(
+        find.descendant(of: sheet, matching: find.byType(LitCard)),
+        findsNWidgets(3),
+      );
+    }
+
+    await openChooser();
+    await t.tap(find.byTooltip('关闭'));
+    await t.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(find.text('本场组记录'), findsNothing);
+
+    for (final (time, reps) in [('10:30', 9), ('10:00', 8), ('11:00', 10)]) {
+      await openChooser();
       expect(
         find.descendant(of: chart, matching: find.text('3')),
         findsOneWidget,
       );
       expect(inSheet('10 月 15 日 10:00'), findsNothing);
-      await t.tap(inSheet('12 月 2 日 $time'));
+      final card = find.ancestor(
+        of: inSheet('12 月 2 日 $time'),
+        matching: find.byType(LitCard),
+      );
+      expect(t.widget<LitCard>(card).featured, isTrue);
+      final touch = find.descendant(
+        of: card,
+        matching: find.byWidgetPredicate(
+          (w) => w is InkWell && w.onTap != null,
+        ),
+      );
+      final overlay = t.widget<InkWell>(touch).overlayColor;
+      expect(overlay?.resolve({WidgetState.pressed}), isNotNull);
+      final bounds = t.getRect(touch);
+      final press = await t.startGesture(
+        Offset(bounds.left + 5, bounds.center.dy),
+      );
+      await t.pump(const Duration(milliseconds: 150));
+      expect(inSheet('选择训练场次'), findsOneWidget);
+      await press.up();
       await t.pumpAndSettle();
       expect(inSheet('本场组记录'), findsOneWidget);
       expect(inSheet('$exercise · 12 月 2 日 $time'), findsOneWidget);
